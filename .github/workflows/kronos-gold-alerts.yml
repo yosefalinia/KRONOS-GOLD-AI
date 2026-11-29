@@ -12,7 +12,7 @@ concurrency:
 jobs:
   forecast:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,7 +35,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements-cloud.txt
-          pip install git+https://github.com/shiyu-coder/Kronos.git
+          git clone --depth 1 https://github.com/shiyu-coder/Kronos.git "$RUNNER_TEMP/Kronos"
+          pip install -r "$RUNNER_TEMP/Kronos/requirements.txt"
+          echo "PYTHONPATH=$RUNNER_TEMP/Kronos:$PYTHONPATH" >> "$GITHUB_ENV"
 
       - name: Run XAUUSD forecast and Telegram alert
         env:
