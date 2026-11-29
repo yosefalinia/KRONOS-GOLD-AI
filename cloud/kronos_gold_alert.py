@@ -50,7 +50,8 @@ def main():
     x["amount"] = x["volume"] * x[["open", "high", "low", "close"]].mean(axis=1)
     x_ts = df["timestamps"]
     last_ts = pd.Timestamp(x_ts.iloc[-1])
-    y_ts = pd.date_range(last_ts + pd.Timedelta(minutes=5), periods=PRED_LEN, freq="5min")
+    # Kronos calc_time_stamps expects a pandas Series (with .dt), not a DatetimeIndex.
+    y_ts = pd.Series(pd.date_range(last_ts + pd.Timedelta(minutes=5), periods=PRED_LEN, freq="5min"))
 
     tokenizer = KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-base")
     model = Kronos.from_pretrained("NeoQuasar/Kronos-small")
