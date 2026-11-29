@@ -210,17 +210,17 @@ def main():
         s["startup_notice_sent"]=True
     signal_key=f"{key}:{signal}"
     if signal in ("BUY","SELL") and s.get("last_signal_key")!=signal_key:
-        msg=(f"🚀 <b>KRONOS GOLD AI V2 | {signal}</b>\\n"
-          f"━━━━━━━━━━━━━━━━━━\\n"
-          f"💱 <b>نماد:</b> XAU/USD | <b>مبنا:</b> M5\\n"
-          f"🕒 <b>زمان:</b> {ts:%Y-%m-%d %H:%M} UTC\\n"
-          f"🎯 <b>Entry:</b> {entry:.2f}\\n"
-          f"🛑 <b>حد ضرر مدل:</b> {stop:.2f}\\n"
-          f"🏁 <b>هدف مدل:</b> {target:.2f}\\n"
-          f"⚖️ <b>ریسک به بازده:</b> 1:{rr:.2f}\\n"
-          f"📊 <b>توافق مسیرها:</b> 15m={forecasts['15m']['agreement']:.0%} | 30m={forecasts['30m']['agreement']:.0%} | 60m={forecasts['60m']['agreement']:.0%}\\n"
+        msg=(f"🚀 <b>KRONOS GOLD AI V2 | {signal}</b>\n"
+          f"━━━━━━━━━━━━━━━━━━\n"
+          f"💱 <b>نماد:</b> XAU/USD | <b>مبنا:</b> M5\n"
+          f"🕒 <b>زمان:</b> {ts:%Y-%m-%d %H:%M} UTC\n"
+          f"🎯 <b>Entry:</b> {entry:.2f}\n"
+          f"🛑 <b>حد ضرر مدل:</b> {stop:.2f}\n"
+          f"🏁 <b>هدف مدل:</b> {target:.2f}\n"
+          f"⚖️ <b>ریسک به بازده:</b> 1:{rr:.2f}\n"
+          f"📊 <b>توافق مسیرها:</b> 15m={forecasts['15m']['agreement']:.0%} | 30m={forecasts['30m']['agreement']:.0%} | 60m={forecasts['60m']['agreement']:.0%}\n"
           f"🧪 <b>ارزیابی:</b> "+" | ".join(f"{h} n={stats[h][0]}, acc={stats[h][1]:.1%}" for h in HORIZONS)
-          +"\\n━━━━━━━━━━━━━━━━━━\\n<i>فقط مدل Kronos؛ بدون ICT/SMC و بدون معامله خودکار. این هشدار توصیه مالی نیست.</i>")
+          +"\n━━━━━━━━━━━━━━━━━━\n<i>فقط مدل Kronos؛ بدون ICT/SMC و بدون معامله خودکار. این هشدار توصیه مالی نیست.</i>")
         send_telegram(msg); s["last_signal_key"]=signal_key; print(msg)
     print("V2",key,"calibrated=",calibrated,"signal=",signal,
       " | ".join(f"{h}: {forecasts[h]['direction']} {forecasts[h]['agreement']:.0%} {forecasts[h]['median_return']:+.4f}% n={stats[h][0]} acc={stats[h][1]:.3f}" for h in HORIZONS))
