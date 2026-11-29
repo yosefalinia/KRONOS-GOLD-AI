@@ -23,7 +23,7 @@ class MarketClosedError(Exception):
 
 def fresh_state():
     return {"pending":[],"evaluations":{h:[] for h in HORIZONS},
-            "last_forecast":{},"last_signal_key":"","startup_notice_sent":False}
+            "last_forecast":{},"last_signal_key":"","startup_notice_sent":False,"market_status":"unknown"}
 
 def load_state():
     STATE_FILE.parent.mkdir(parents=True,exist_ok=True)
@@ -84,7 +84,7 @@ def send_telegram(message):
           if u.get("message",{}).get("chat",{}).get("type")=="private"
           and u.get("message",{}).get("text","").strip().startswith("/start")]
         if starts: target=starts[-1]
-    result=requests.post(base+"/sendMessage",data={"chat_id":target,"text":message},timeout=25).json()
+    result=requests.post(base+"/sendMessage",data={"chat_id":target,"text":message,"parse_mode":"HTML","disable_web_page_preview":True},timeout=25).json()
     if not result.get("ok"): raise RuntimeError("Telegram send failed: "+str(result))
 
 def update_validation(s,d):
@@ -126,13 +126,39 @@ def main():
         # A closed market is a normal no-op, not a failed workflow. Preserve
         # state and wait for fresh candles before forecasting or scoring.
         print(f"MARKET_CLOSED_OR_STALE_DATA: {e}")
+        if s.get("market_status") != "closed":
+            notice = (
+                "🟠 <b>KRONOS GOLD AI V2</b>\n"
+                "━━━━━━━━━━━━━━━━━━\n"
+                "⏸ <b>بازار طلا بسته است</b>\n\n"
+                "داده تازه و معتبر XAU/USD دریافت نمی‌شود؛ پیش‌بینی و ارزیابی موقتاً متوقف شد.\n"
+                "✅ داده نامعتبر وارد کالیبراسیون نمی‌شود.\n"
+                "✅ پس از دریافت کندل تازه، موتور خودکار ادامه می‌دهد.\n\n"
+                "<i>نسخه مستقل Kronos | بدون ICT/SMC | بدون معامله خودکار</i>"
+            )
+            send_telegram(notice)
+            s["market_status"] = "closed"
+            print("Market-closed Telegram notice sent.")
         save_state(s)
         return
+    was_closed = s.get("market_status") == "closed"
     from model import Kronos,KronosTokenizer,KronosPredictor
     price=float(d["close"].iloc[-1])
     ts=pd.Timestamp(d["timestamps"].iloc[-1])
     key=ts.strftime("%Y-%m-%dT%H:%M:%S")
     update_validation(s,d)
+    if was_closed:
+        notice = (
+            "🟢 <b>KRONOS GOLD AI V2</b>\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            "▶️ <b>بازار طلا بازگشایی شد</b>\n\n"
+            "کندل تازه XAU/USD دریافت شد و ارزیابی Kronos ادامه پیدا می‌کند.\n"
+            "✅ پیش‌بینی‌های جدید با داده معتبر انجام می‌شوند.\n"
+            "✅ نمونه‌های منقضی‌شده تعطیلات وارد دقت‌سنجی نمی‌شوند.\n\n"
+            "<i>نسخه مستقل Kronos | بدون ICT/SMC | بدون معامله خودکار</i>"
+        )
+        send_telegram(notice)
+    s["market_status"] = "open"
     x=d[["open","high","low","close","volume"]].copy()
     x["amount"]=x["volume"]*x[["open","high","low","close"]].mean(axis=1)
     xt=d["timestamps"].reset_index(drop=True)
@@ -180,15 +206,21 @@ def main():
             risk=stop-entry; reward=entry-target
             if risk>0 and reward>0 and reward/risk>=MIN_REWARD_RISK: signal,rr="SELL",reward/risk
     if not s["startup_notice_sent"]:
-        send_telegram("🧪 KRONOS GOLD AI V2 فعال شد.\\nنسخه مستقل آزمایشی؛ نسخه فعلی و ربات ICT دست‌نخورده‌اند.\\nپیش‌بینی‌ها ابتدا در حالت Shadow ارزیابی می‌شوند.")
+        send_telegram("🧪 <b>KRONOS GOLD AI V2</b>\n━━━━━━━━━━━━━━━━━━\n🟢 <b>موتور مستقل فعال شد</b>\n\nپیش‌بینی‌ها ابتدا در حالت Shadow ارزیابی می‌شوند.\nنسخه فعلی Kronos و ربات ICT مستقل و دست‌نخورده باقی می‌مانند.\n\n<i>بدون ICT/SMC | بدون معامله خودکار</i>")
         s["startup_notice_sent"]=True
     signal_key=f"{key}:{signal}"
     if signal in ("BUY","SELL") and s.get("last_signal_key")!=signal_key:
-        msg=(f"🤖 KRONOS GOLD AI V2 | {signal}\\nنماد: XAUUSD | مبنا: M5\\nزمان: {ts:%Y-%m-%d %H:%M} UTC\\n"
-          f"Entry: {entry:.2f}\\nSL مدل‌محور: {stop:.2f}\\nTP مدل‌محور: {target:.2f}\\nRR: 1:{rr:.2f}\\n"
-          f"توافق: 15m={forecasts['15m']['agreement']:.0%}, 30m={forecasts['30m']['agreement']:.0%}, 60m={forecasts['60m']['agreement']:.0%}\\n"
-          +"ارزیابی: "+" | ".join(f"{h} n={stats[h][0]}, acc={stats[h][1]:.1%}" for h in HORIZONS)
-          +"\\nفقط مدل Kronos؛ بدون ICT/SMC و بدون معامله خودکار.")
+        msg=(f"🚀 <b>KRONOS GOLD AI V2 | {signal}</b>\\n"
+          f"━━━━━━━━━━━━━━━━━━\\n"
+          f"💱 <b>نماد:</b> XAU/USD | <b>مبنا:</b> M5\\n"
+          f"🕒 <b>زمان:</b> {ts:%Y-%m-%d %H:%M} UTC\\n"
+          f"🎯 <b>Entry:</b> {entry:.2f}\\n"
+          f"🛑 <b>حد ضرر مدل:</b> {stop:.2f}\\n"
+          f"🏁 <b>هدف مدل:</b> {target:.2f}\\n"
+          f"⚖️ <b>ریسک به بازده:</b> 1:{rr:.2f}\\n"
+          f"📊 <b>توافق مسیرها:</b> 15m={forecasts['15m']['agreement']:.0%} | 30m={forecasts['30m']['agreement']:.0%} | 60m={forecasts['60m']['agreement']:.0%}\\n"
+          f"🧪 <b>ارزیابی:</b> "+" | ".join(f"{h} n={stats[h][0]}, acc={stats[h][1]:.1%}" for h in HORIZONS)
+          +"\\n━━━━━━━━━━━━━━━━━━\\n<i>فقط مدل Kronos؛ بدون ICT/SMC و بدون معامله خودکار. این هشدار توصیه مالی نیست.</i>")
         send_telegram(msg); s["last_signal_key"]=signal_key; print(msg)
     print("V2",key,"calibrated=",calibrated,"signal=",signal,
       " | ".join(f"{h}: {forecasts[h]['direction']} {forecasts[h]['agreement']:.0%} {forecasts[h]['median_return']:+.4f}% n={stats[h][0]} acc={stats[h][1]:.3f}" for h in HORIZONS))
