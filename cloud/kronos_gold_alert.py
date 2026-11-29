@@ -35,15 +35,52 @@ def get_candles():
     return df.tail(LOOKBACK).copy()
 
 def telegram(message):
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    r = requests.post(url, data={"chat_id": CHAT_ID, "text": message}, timeout=25)
+    base = f"https://api.telegram.org/bot{BOT_TOKEN}"
+
+    # Verify which bot token GitHub is actually using.
+    me_response = requests.get(f"{base}/getMe", timeout=20)
+    me_data = me_response.json()
+    if not me_response.ok or not me_data.get("ok"):
+        raise RuntimeError(
+            "Telegram getMe failed: " + str(me_data.get("description", me_data))
+        )
+    bot_username = me_data["result"].get("username", "unknown")
+    print(f"Telegram token belongs to: @{bot_username}")
+
+    # Prefer the private chat that most recently sent /start to this bot.
+    # This avoids accidentally using a chat ID belonging to another bot/chat.
+    updates_response = requests.get(
+        f"{base}/getUpdates",
+        params={"limit": 100, "allowed_updates": '["message"]'},
+        timeout=20,
+    )
+    updates_data = updates_response.json()
+    target_chat_id = CHAT_ID
+    if updates_response.ok and updates_data.get("ok"):
+        private_starts = []
+        for update in updates_data.get("result", []):
+            msg = update.get("message", {})
+            chat = msg.get("chat", {})
+            if chat.get("type") == "private" and msg.get("text", "").strip().startswith("/start"):
+                private_starts.append(chat.get("id"))
+        if private_starts:
+            target_chat_id = str(private_starts[-1])
+            print(f"Using private chat ID from this bot's /start: {target_chat_id}")
+        else:
+            print("No /start update found; using TELEGRAM_CHAT_ID secret.")
+
+    r = requests.post(
+        f"{base}/sendMessage",
+        data={"chat_id": target_chat_id, "text": message},
+        timeout=25,
+    )
     try:
         data = r.json()
     except ValueError:
         data = {"description": r.text[:1000]}
     if r.status_code != 200 or not data.get("ok"):
         raise RuntimeError(
-            f"Telegram API error (HTTP {r.status_code}): "
+            f"Telegram API error (HTTP {r.status_code}) for @{bot_username}: "
             + str(data.get("description", data))
         )
 
