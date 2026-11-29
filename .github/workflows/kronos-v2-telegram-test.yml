@@ -1,0 +1,47 @@
+name: Kronos V2 Telegram Design Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  telegram-design-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send formatted Telegram test
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          import os, requests
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat_id = os.environ["TELEGRAM_CHAT_ID"]
+          text = """🟢 <b>KRONOS GOLD AI V2</b>
+          ━━━━━━━━━━━━━━━━━━
+          🧪 <b>تست طراحی پیام تلگرام</b>
+
+          💱 <b>نماد:</b> XAU/USD
+          🕒 <b>وضعیت:</b> آزمایشی
+          🧠 <b>موتور:</b> Kronos مستقل
+
+          ✅ قالب‌بندی HTML فعال است
+          ✅ عنوان و بخش‌ها پررنگ هستند
+          ✅ اعداد و اطلاعات خوانا هستند
+
+          ━━━━━━━━━━━━━━━━━━
+          <i>این فقط پیام آزمایشی است؛ سیگنال خرید یا فروش نیست.</i>"""
+          r = requests.post(
+              f"https://api.telegram.org/bot{token}/sendMessage",
+              data={"chat_id": chat_id, "text": text, "parse_mode": "HTML",
+                    "disable_web_page_preview": True},
+              timeout=20,
+          )
+          r.raise_for_status()
+          data = r.json()
+          if not data.get("ok"):
+              raise SystemExit(data)
+          print("Telegram design test sent successfully.")
+          PY
