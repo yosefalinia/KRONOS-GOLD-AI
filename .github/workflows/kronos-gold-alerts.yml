@@ -24,6 +24,9 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-cloud.txt
 
+      - name: Validate Python syntax
+        run: python -m py_compile cloud/kronos_signal_engine.py
+
       - name: Restore rolling validation state
         uses: actions/cache/restore@v4
         with:
