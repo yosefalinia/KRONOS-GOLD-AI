@@ -39,9 +39,14 @@ jobs:
                     "disable_web_page_preview": True},
               timeout=20,
           )
-          r.raise_for_status()
-          data = r.json()
+          print("Telegram HTTP status:", r.status_code)
+          try:
+              data = r.json()
+          except Exception:
+              print("Telegram response:", r.text[:1000])
+              raise SystemExit("Telegram returned a non-JSON response")
           if not data.get("ok"):
-              raise SystemExit(data)
-          print("Telegram design test sent successfully.")
+              print("Telegram API error:", data)
+              raise SystemExit("Telegram rejected the sendMessage request")
+          print("Telegram design test sent successfully. Message ID:", data["result"]["message_id"])
           PY
