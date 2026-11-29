@@ -159,6 +159,7 @@ def main():
         )
         send_telegram(notice)
     s["market_status"] = "open"
+    save_state(s)
     x=d[["open","high","low","close","volume"]].copy()
     x["amount"]=x["volume"]*x[["open","high","low","close"]].mean(axis=1)
     xt=d["timestamps"].reset_index(drop=True)
