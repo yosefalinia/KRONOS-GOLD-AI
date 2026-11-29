@@ -1,8 +1,6 @@
 import os
-import sys
 import requests
 import pandas as pd
-from datetime import datetime, timedelta, timezone
 
 API_KEY = os.environ["TWELVEDATA_API_KEY"]
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -22,11 +20,13 @@ def get_candles():
     payload = r.json()
     if "values" not in payload:
         raise RuntimeError("Twelve Data: " + str(payload.get("message", payload)))
-    df = pd.DataFrame(payload["values"])
-    df = df.rename(columns={"datetime": "timestamps"})
+    df = pd.DataFrame(payload["values"]).rename(columns={"datetime": "timestamps"})
     for c in ["open", "high", "low", "close"]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
-    df["volume"] = pd.to_numeric(df.get("volume", 0), errors="coerce").fillna(0)
+    if "volume" in df.columns:
+        df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0)
+    else:
+        df["volume"] = 0.0
     df = df.dropna(subset=["open", "high", "low", "close"])
     df["timestamps"] = pd.to_datetime(df["timestamps"], utc=True).dt.tz_convert(None)
     df = df.sort_values("timestamps").reset_index(drop=True)
@@ -34,16 +34,15 @@ def get_candles():
         raise RuntimeError(f"Only {len(df)} candles received; need {LOOKBACK}.")
     return df.tail(LOOKBACK).copy()
 
-def telegram(text):
+def telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    r = requests.post(url, data={"chat_id": CHAT_ID, "text": text}, timeout=25)
+    r = requests.post(url, data={"chat_id": CHAT_ID, "text": message}, timeout=25)
     r.raise_for_status()
     data = r.json()
     if not data.get("ok"):
         raise RuntimeError("Telegram error: " + str(data))
 
 def main():
-    # Use the original Kronos implementation from its official public repository.
     from model import Kronos, KronosTokenizer, KronosPredictor
 
     df = get_candles()
@@ -65,11 +64,9 @@ def main():
     predicted = float(forecast["close"].iloc[-1])
     pct = (predicted - current) / current * 100
     direction = "صعودی 🟢" if pct > 0 else "نزولی 🔴" if pct < 0 else "خنثی 🟡"
-    high = float(forecast["high"].max())
-    low = float(forecast["low"].min())
+    high, low = float(forecast["high"].max()), float(forecast["low"].min())
     candle_time = df["timestamps"].iloc[-1].strftime("%Y-%m-%d %H:%M UTC")
-
-    msg = (
+    message = (
         "🤖 KRONOS GOLD AI | پیش‌بینی XAUUSD\n"
         f"زمان آخرین کندل: {candle_time}\n"
         f"قیمت فعلی: {current:.2f}\n"
@@ -79,8 +76,8 @@ def main():
         f"بازه High/Low پیش‌بینی: {high:.2f} / {low:.2f}\n"
         "⚠️ خروجی مدل آماری است، تضمین سیگنال یا توصیه خریدوفروش نیست. سفارش خودکار ارسال نمی‌شود."
     )
-    telegram(msg)
-    print(msg)
+    telegram(message)
+    print(message)
 
 if __name__ == "__main__":
     main()
