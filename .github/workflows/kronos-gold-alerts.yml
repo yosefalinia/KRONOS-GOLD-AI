@@ -24,6 +24,14 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-cloud.txt
 
+      - name: Restore rolling validation state
+        uses: actions/cache/restore@v4
+        with:
+          path: .kronos_state
+          key: kronos-state-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            kronos-state-${{ runner.os }}-
+
       - name: Cache Kronos model files
         uses: actions/cache@v4
         with:
@@ -39,10 +47,17 @@ jobs:
           pip install -r "$RUNNER_TEMP/Kronos/requirements.txt"
           echo "PYTHONPATH=$RUNNER_TEMP/Kronos:$PYTHONPATH" >> "$GITHUB_ENV"
 
-      - name: Run XAUUSD forecast and Telegram alert
+      - name: Run independent Kronos signal engine
         env:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GOLD_SYMBOL: XAU/USD
-        run: python cloud/kronos_gold_alert.py
+        run: python cloud/kronos_signal_engine.py
+
+      - name: Save rolling validation state
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: .kronos_state
+          key: kronos-state-${{ runner.os }}-${{ github.run_id }}
