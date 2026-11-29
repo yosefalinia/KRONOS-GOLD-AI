@@ -1,6 +1,11 @@
 name: Kronos Gold AI V2 shadow
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "cloud/kronos_signal_engine_v2.py"
+      - ".github/workflows/kronos-gold-v2-shadow.yml"
   workflow_dispatch:
   schedule:
     - cron: "*/15 * * * *"
