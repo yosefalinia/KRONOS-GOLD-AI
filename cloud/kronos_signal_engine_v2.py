@@ -49,7 +49,11 @@ def get_candles():
         "apikey":API_KEY,"format":"JSON","timezone":"UTC"},timeout=30)
     r.raise_for_status()
     p=r.json()
-    if "values" not in p: raise RuntimeError("Twelve Data: "+str(p.get("message",p)))
+    if "values" not in p:
+        detail=str(p.get("message",p))
+        if "no data" in detail.lower() or "no values" in detail.lower():
+            raise MarketClosedError("Twelve Data reports no current XAU/USD candles: "+detail)
+        raise RuntimeError("Twelve Data: "+detail)
     d=pd.DataFrame(p["values"]).rename(columns={"datetime":"timestamps"})
     req=["timestamps","open","high","low","close"]
     if any(c not in d.columns for c in req): raise RuntimeError("Missing OHLC fields")
@@ -62,7 +66,7 @@ def get_candles():
     d=d[d["timestamps"]<=cutoff].reset_index(drop=True)
     valid=(d["high"]>=d[["open","close","low"]].max(axis=1))&(d["low"]<=d[["open","close","high"]].min(axis=1))&(d[["open","high","low","close"]]>0).all(axis=1)
     d=d[valid].reset_index(drop=True)
-    if len(d)==0: raise RuntimeError("Twelve Data returned no usable candles")
+    if len(d)==0: raise MarketClosedError("Twelve Data returned no candles; market may be closed")
     age=now-(d["timestamps"].iloc[-1]+pd.Timedelta(minutes=5))
     if age>pd.Timedelta(minutes=20):
         raise MarketClosedError(f"No fresh XAU/USD candles; latest candle age is {age}")
