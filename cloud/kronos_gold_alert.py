@@ -37,10 +37,15 @@ def get_candles():
 def telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     r = requests.post(url, data={"chat_id": CHAT_ID, "text": message}, timeout=25)
-    r.raise_for_status()
-    data = r.json()
-    if not data.get("ok"):
-        raise RuntimeError("Telegram error: " + str(data))
+    try:
+        data = r.json()
+    except ValueError:
+        data = {"description": r.text[:1000]}
+    if r.status_code != 200 or not data.get("ok"):
+        raise RuntimeError(
+            f"Telegram API error (HTTP {r.status_code}): "
+            + str(data.get("description", data))
+        )
 
 def main():
     from model import Kronos, KronosTokenizer, KronosPredictor
