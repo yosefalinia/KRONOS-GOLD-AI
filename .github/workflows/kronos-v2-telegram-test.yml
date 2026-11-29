@@ -18,7 +18,30 @@ jobs:
           python - <<'PY'
           import os, requests
           token = os.environ["TELEGRAM_BOT_TOKEN"]
-          chat_id = os.environ["TELEGRAM_CHAT_ID"]
+          configured_chat_id = os.environ["TELEGRAM_CHAT_ID"]
+          base = f"https://api.telegram.org/bot{token}"
+          me = requests.get(base + "/getMe", timeout=20).json()
+          if not me.get("ok"):
+              raise SystemExit("Telegram getMe failed: " + str(me))
+          print("Telegram bot verified:", "@" + me["result"].get("username", "unknown"))
+          updates = requests.get(
+              base + "/getUpdates",
+              params={"limit": 100, "allowed_updates": '["message"]'},
+              timeout=20,
+          ).json()
+          chat_id = configured_chat_id
+          if updates.get("ok"):
+              starts = [
+                  str(u["message"]["chat"]["id"])
+                  for u in updates.get("result", [])
+                  if u.get("message", {}).get("chat", {}).get("type") == "private"
+                  and u.get("message", {}).get("text", "").strip().startswith("/start")
+              ]
+              if starts:
+                  chat_id = starts[-1]
+                  print("Using latest private /start chat for this bot.")
+              else:
+                  print("No /start update found; using TELEGRAM_CHAT_ID secret.")
           text = """🟢 <b>KRONOS GOLD AI V2</b>
           ━━━━━━━━━━━━━━━━━━
           🧪 <b>تست طراحی پیام تلگرام</b>
