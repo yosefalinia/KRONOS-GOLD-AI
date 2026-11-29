@@ -17,6 +17,10 @@ MIN_MOVE_PCT=0.025
 MIN_REWARD_RISK=1.20
 STATE_FILE=Path(".kronos_v2_state/state.json")
 
+class MarketClosedError(Exception):
+    """Raised when XAU/USD has no sufficiently fresh closed candles."""
+
+
 def fresh_state():
     return {"pending":[],"evaluations":{h:[] for h in HORIZONS},
             "last_forecast":{},"last_signal_key":"","startup_notice_sent":False}
@@ -58,9 +62,11 @@ def get_candles():
     d=d[d["timestamps"]<=cutoff].reset_index(drop=True)
     valid=(d["high"]>=d[["open","close","low"]].max(axis=1))&(d["low"]<=d[["open","close","high"]].min(axis=1))&(d[["open","high","low","close"]]>0).all(axis=1)
     d=d[valid].reset_index(drop=True)
-    if len(d)<LOOKBACK: raise RuntimeError(f"Only {len(d)} closed candles; need {LOOKBACK}")
+    if len(d)==0: raise RuntimeError("Twelve Data returned no usable candles")
     age=now-(d["timestamps"].iloc[-1]+pd.Timedelta(minutes=5))
-    if age>pd.Timedelta(minutes=20): raise RuntimeError(f"Stale market data: {age}")
+    if age>pd.Timedelta(minutes=20):
+        raise MarketClosedError(f"No fresh XAU/USD candles; latest candle age is {age}")
+    if len(d)<LOOKBACK: raise RuntimeError(f"Only {len(d)} closed candles; need {LOOKBACK}")
     return d.tail(LOOKBACK).copy()
 
 def send_telegram(message):
@@ -81,9 +87,16 @@ def update_validation(s,d):
     indexed=d.set_index("timestamps")
     keep=[]
     for item in s["pending"]:
-        eligible=indexed[indexed.index>=pd.Timestamp(item["target_time"])]
+        target_time=pd.Timestamp(item["target_time"])
+        eligible=indexed[indexed.index>=target_time]
         if eligible.empty:
             keep.append(item); continue
+        actual_time=eligible.index[0]
+        # Do not score a forecast against a much later candle after a weekend,
+        # holiday, or data outage. Such a sample is not a valid horizon test.
+        if actual_time>target_time+pd.Timedelta(minutes=15):
+            print(f"Discard expired {item['horizon']} forecast: target={target_time}, first_available={actual_time}")
+            continue
         actual=float(eligible.iloc[0]["close"])
         ret=(actual/float(item["base_close"])-1)*100
         actual_dir="UP" if ret>0 else "DOWN" if ret<0 else "FLAT"
@@ -102,9 +115,16 @@ def get_stats(rows):
     return len(directional),accuracy,mae
 
 def main():
-    from model import Kronos,KronosTokenizer,KronosPredictor
     s=load_state()
-    d=get_candles()
+    try:
+        d=get_candles()
+    except MarketClosedError as e:
+        # A closed market is a normal no-op, not a failed workflow. Preserve
+        # state and wait for fresh candles before forecasting or scoring.
+        print(f"MARKET_CLOSED_OR_STALE_DATA: {e}")
+        save_state(s)
+        return
+    from model import Kronos,KronosTokenizer,KronosPredictor
     price=float(d["close"].iloc[-1])
     ts=pd.Timestamp(d["timestamps"].iloc[-1])
     key=ts.strftime("%Y-%m-%dT%H:%M:%S")
