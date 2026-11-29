@@ -46,34 +46,52 @@ jobs:
                   print("Using latest private /start chat for this bot.")
               else:
                   print("No /start update found; using TELEGRAM_CHAT_ID secret.")
-          text = """🟢 <b>KRONOS GOLD AI V2</b>
+          messages = [
+              """🧪 <b>TEST — NOT A REAL SIGNAL</b>
+          🟢 <b>KRONOS GOLD AI V2 | BUY</b>
           ━━━━━━━━━━━━━━━━━━
-          🧪 <b>تست طراحی پیام تلگرام</b>
-
           💱 <b>نماد:</b> XAU/USD
-          🕒 <b>وضعیت:</b> آزمایشی
-          🧠 <b>موتور:</b> Kronos مستقل
-
-          ✅ قالب‌بندی HTML فعال است
-          ✅ عنوان و بخش‌ها پررنگ هستند
-          ✅ اعداد و اطلاعات خوانا هستند
-
+          📍 <b>Entry:</b> 3654.50
+          🛑 <b>SL:</b> 3649.50
+          🎯 <b>TP:</b> 3664.50
+          📊 <b>وضعیت:</b> خرید آزمایشی
           ━━━━━━━━━━━━━━━━━━
-          <i>این فقط پیام آزمایشی است؛ سیگنال خرید یا فروش نیست.</i>"""
-          r = requests.post(
-              f"https://api.telegram.org/bot{token}/sendMessage",
-              data={"chat_id": chat_id, "text": text, "parse_mode": "HTML",
-                    "disable_web_page_preview": True},
-              timeout=20,
-          )
-          print("Telegram HTTP status:", r.status_code)
-          try:
-              data = r.json()
-          except Exception:
-              print("Telegram response:", r.text[:1000])
-              raise SystemExit("Telegram returned a non-JSON response")
-          if not data.get("ok"):
-              print("Telegram API error:", data)
-              raise SystemExit("Telegram rejected the sendMessage request")
-          print("Telegram design test sent successfully. Message ID:", data["result"]["message_id"])
+          <i>اعداد نمایشی‌اند؛ این پیام سیگنال واقعی نیست.</i>""",
+              """🧪 <b>TEST — NOT A REAL SIGNAL</b>
+          🔴 <b>KRONOS GOLD AI V2 | SELL</b>
+          ━━━━━━━━━━━━━━━━━━
+          💱 <b>نماد:</b> XAU/USD
+          📍 <b>Entry:</b> 3654.50
+          🛑 <b>SL:</b> 3659.50
+          🎯 <b>TP:</b> 3644.50
+          📊 <b>وضعیت:</b> فروش آزمایشی
+          ━━━━━━━━━━━━━━━━━━
+          <i>اعداد نمایشی‌اند؛ این پیام سیگنال واقعی نیست.</i>""",
+              """🧪 <b>TEST — NOT A REAL SIGNAL</b>
+          🟡 <b>KRONOS GOLD AI V2 | WAIT</b>
+          ━━━━━━━━━━━━━━━━━━
+          💱 <b>نماد:</b> XAU/USD
+          ⏸ <b>وضعیت:</b> شرایط ورود کامل نیست.
+          🧭 <b>اقدام:</b> فعلاً بدون معامله
+          ━━━━━━━━━━━━━━━━━━
+          <i>این پیام فقط برای آزمایش قالب WAIT است.</i>"""
+          ]
+          for index, message in enumerate(messages, start=1):
+              r = requests.post(
+                  f"https://api.telegram.org/bot{token}/sendMessage",
+                  data={"chat_id": chat_id, "text": message, "parse_mode": "HTML",
+                        "disable_web_page_preview": True},
+                  timeout=20,
+              )
+              print(f"Telegram test {index} HTTP status:", r.status_code)
+              try:
+                  data = r.json()
+              except Exception:
+                  print("Telegram response:", r.text[:1000])
+                  raise SystemExit("Telegram returned a non-JSON response")
+              if not data.get("ok"):
+                  print("Telegram API error:", data)
+                  raise SystemExit(f"Telegram rejected test message {index}")
+              print(f"Telegram test {index} sent. Message ID:", data["result"]["message_id"])
+          print("All three clearly-labeled sample messages sent successfully.")
           PY
