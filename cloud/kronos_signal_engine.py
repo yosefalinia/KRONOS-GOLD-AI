@@ -33,6 +33,7 @@ def load_state():
             "forecasted_candles": [],
             "last_signal_key": "",
             "startup_notice_sent": False,
+            "last_validation_forecast_time": "",
         }
     try:
         data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -41,6 +42,7 @@ def load_state():
         data.setdefault("forecasted_candles", [])
         data.setdefault("last_signal_key", "")
         data.setdefault("startup_notice_sent", False)
+        data.setdefault("last_validation_forecast_time", "")
         return data
     except Exception:
         print("State file unreadable; starting a clean calibration history.")
@@ -276,8 +278,13 @@ def main():
     agreement = max(positive_votes, negative_votes) / SCENARIO_COUNT
     predicted_direction = "UP" if median_return > 0 else "DOWN" if median_return < 0 else "FLAT"
 
-    # Store a 60-minute forecast for later out-of-sample verification.
-    if candle_key not in state["forecasted_candles"]:
+    # Record only non-overlapping hourly forecasts for honest validation.
+    last_validation_time = state.get("last_validation_forecast_time", "")
+    can_record_validation = (
+        not last_validation_time
+        or last_ts - pd.Timestamp(last_validation_time) >= pd.Timedelta(minutes=60)
+    )
+    if can_record_validation:
         state["pending"].append({
             "base_time": candle_key,
             "target_time": (last_ts + pd.Timedelta(minutes=60)).isoformat(),
@@ -285,8 +292,7 @@ def main():
             "predicted_return_pct": median_return,
             "predicted_direction": predicted_direction,
         })
-        state["forecasted_candles"].append(candle_key)
-        state["forecasted_candles"] = state["forecasted_candles"][-300:]
+        state["last_validation_forecast_time"] = candle_key
         state["pending"] = state["pending"][-100:]
 
     # The model must first demonstrate a minimum rolling directional edge.
