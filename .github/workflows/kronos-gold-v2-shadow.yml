@@ -28,9 +28,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .kronos_v2_state
-          key: kronos-v2-state-\${{ runner.os }}-\${{ github.run_id }}
+          key: kronos-v2-state-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
-            kronos-v2-state-\${{ runner.os }}-
+            kronos-v2-state-${{ runner.os }}-
       - name: Cache Kronos model files
         uses: actions/cache@v4
         with:
@@ -46,9 +46,9 @@ jobs:
           echo "PYTHONPATH=$RUNNER_TEMP/Kronos:$PYTHONPATH" >> "$GITHUB_ENV"
       - name: Run independent Kronos V2 shadow engine
         env:
-          TWELVEDATA_API_KEY: \${{ secrets.TWELVEDATA_API_KEY }}
-          TELEGRAM_BOT_TOKEN: \${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: \${{ secrets.TELEGRAM_CHAT_ID }}
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GOLD_SYMBOL: XAU/USD
         run: python cloud/kronos_signal_engine_v2.py
       - name: Save V2 shadow state
@@ -56,4 +56,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .kronos_v2_state
-          key: kronos-v2-state-\${{ runner.os }}-\${{ github.run_id }}
+          key: kronos-v2-state-${{ runner.os }}-${{ github.run_id }}
