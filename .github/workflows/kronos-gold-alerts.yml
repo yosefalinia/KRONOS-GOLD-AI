@@ -1,6 +1,11 @@
 name: Kronos Gold AI alerts
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "cloud/kronos_signal_engine.py"
+      - ".github/workflows/kronos-gold-alerts.yml"
   workflow_dispatch:
   schedule:
     - cron: "*/5 * * * *"
