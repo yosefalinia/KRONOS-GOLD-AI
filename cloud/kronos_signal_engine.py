@@ -284,24 +284,99 @@ def main():
     reward_risk = None
     min_move_pct = max(MIN_MOVE_PCT, (0.35 * atr / current) * 100.0)
 
-    if calibrated and agreement >= MIN_SCENARIO_AGREEMENT:
-        if positive_votes >= 3 and median_return >= min_move_pct:
-            projected_target = float(pd.Series([float(p["high"].max()) for p in paths]).median())
-            candidate_stop = current - STOP_ATR_MULTIPLIER * atr
-            risk = current - candidate_stop
-            reward = projected_target - current
-            rr = reward / risk if risk > 0 else 0.0
-            if reward > 0 and rr >= MIN_REWARD_RISK:
-                signal, stop, target, reward_risk = "BUY", candidate_stop, projected_target, rr
+    # Evaluate each gate independently. Diagnostic mode reports the exact
+    # blocker without changing the existing entry thresholds.
+    samples_ok = validation_count >= MIN_VALIDATION_SAMPLES
+    accuracy_ok = direction_accuracy >= MIN_DIRECTION_ACCURACY
+    calibrated = samples_ok and accuracy_ok
+    agreement_ok = agreement >= MIN_SCENARIO_AGREEMENT
+    direction_ok = (
+        (predicted_direction == "UP" and positive_votes >= 3)
+        or (predicted_direction == "DOWN" and negative_votes >= 3)
+    )
+    move_ok = abs(median_return) >= min_move_pct and predicted_direction != "FLAT"
 
-        elif negative_votes >= 3 and median_return <= -min_move_pct:
-            projected_target = float(pd.Series([float(p["low"].min()) for p in paths]).median())
-            candidate_stop = current + STOP_ATR_MULTIPLIER * atr
-            risk = candidate_stop - current
-            reward = current - projected_target
-            rr = reward / risk if risk > 0 else 0.0
-            if reward > 0 and rr >= MIN_REWARD_RISK:
-                signal, stop, target, reward_risk = "SELL", candidate_stop, projected_target, rr
+    projected_target = None
+    candidate_stop = None
+    rr = None
+    reward_ok = False
+
+    if predicted_direction == "UP":
+        projected_target = float(pd.Series([float(p["high"].max()) for p in paths]).median())
+        candidate_stop = current - STOP_ATR_MULTIPLIER * atr
+        risk = current - candidate_stop
+        reward = projected_target - current
+        rr = reward / risk if risk > 0 else 0.0
+        reward_ok = reward > 0 and rr >= MIN_REWARD_RISK
+    elif predicted_direction == "DOWN":
+        projected_target = float(pd.Series([float(p["low"].min()) for p in paths]).median())
+        candidate_stop = current + STOP_ATR_MULTIPLIER * atr
+        risk = candidate_stop - current
+        reward = current - projected_target
+        rr = reward / risk if risk > 0 else 0.0
+        reward_ok = reward > 0 and rr >= MIN_REWARD_RISK
+
+    if calibrated and agreement_ok and direction_ok and move_ok and reward_ok:
+        signal = "BUY" if predicted_direction == "UP" else "SELL"
+        stop = candidate_stop
+        target = projected_target
+        reward_risk = rr
+
+    blockers = []
+    if not samples_ok:
+        blockers.append(f"نمونه اعتبارسنجی ناکافی: {validation_count}/{MIN_VALIDATION_SAMPLES}")
+    if not accuracy_ok:
+        blockers.append(
+            f"دقت جهت پایین: {direction_accuracy * 100:.1f}% "
+            f"(حداقل {MIN_DIRECTION_ACCURACY * 100:.0f}%)"
+        )
+    if not agreement_ok:
+        blockers.append(
+            f"توافق مسیرها پایین: {agreement * 100:.0f}% "
+            f"(حداقل {MIN_SCENARIO_AGREEMENT * 100:.0f}%)"
+        )
+    if not direction_ok:
+        blockers.append(
+            f"رأی جهت کافی نیست: UP={positive_votes}/{SCENARIO_COUNT}, "
+            f"DOWN={negative_votes}/{SCENARIO_COUNT}, جهت میانه={predicted_direction}"
+        )
+    if not move_ok:
+        blockers.append(
+            f"حرکت پیش‌بینی‌شده کوچک است: {abs(median_return):.4f}% "
+            f"(حداقل لازم {min_move_pct:.4f}%)"
+        )
+    if predicted_direction == "FLAT":
+        blockers.append("جهت پیش‌بینی خنثی است")
+    if direction_ok and move_ok and not reward_ok:
+        blockers.append(
+            f"نسبت سود به ضرر/هدف نامعتبر: RR={rr:.2f} "
+            f"(حداقل {MIN_REWARD_RISK:.2f})"
+        )
+
+    diagnostic_message = (
+        f"🔎 KRONOS | گزارش عیب‌یابی\n"
+        f"وضعیت: {'🟢 سیگنال ' + signal if signal in ('BUY', 'SELL') else '🟡 WAIT'}\n"
+        f"نماد: XAU/USD | تایم‌فریم: M5\n"
+        f"کندل: {last_ts.strftime('%Y-%m-%d %H:%M')} UTC\n"
+        f"قیمت: {current:.2f} | ATR14: {atr:.2f}\n\n"
+        f"۱) داده و پیش‌بینی: ✅\n"
+        f"۲) جهت: {predicted_direction} | میانه بازده: {median_return:+.4f}%\n"
+        f"۳) رأی مسیرها: UP {positive_votes}/{SCENARIO_COUNT}، "
+        f"DOWN {negative_votes}/{SCENARIO_COUNT}\n"
+        f"۴) توافق: {agreement * 100:.0f}% "
+        f"({'PASS' if agreement_ok else 'FAIL'})\n"
+        f"۵) اعتبارسنجی: {validation_count}/{MIN_VALIDATION_SAMPLES} نمونه، "
+        f"دقت {direction_accuracy * 100:.1f}% "
+        f"({'PASS' if calibrated else 'FAIL'})\n"
+        f"۶) حرکت لازم: {min_move_pct:.4f}% | "
+        f"حرکت مدل: {abs(median_return):.4f}% "
+        f"({'PASS' if move_ok else 'FAIL'})\n"
+        f"۷) هدف تخمینی: {projected_target:.2f} | "
+        f"RR: {rr:.2f} (حداقل {MIN_REWARD_RISK:.2f})\n\n"
+        f"علت(های) WAIT:\n"
+        + ("\n".join(f"• {item}" for item in blockers) if blockers else "• موردی ثبت نشد")
+        + "\n\nاین گزارش تشخیصی است؛ هیچ سفارش خودکاری ثبت نمی‌شود."
+    )
 
     # Do not send duplicate alerts for the same closed candle and direction.
     signal_key = f"{candle_key}:{signal}"
@@ -335,6 +410,10 @@ def main():
             "در این مرحله سفارش خودکار یا سیگنال معاملاتی ارسال نمی‌شود."
         )
         state["startup_notice_sent"] = True
+
+    if signal == "WAIT":
+        # Temporary diagnostic: one compact Telegram report per 5-minute run.
+        telegram(diagnostic_message)
 
     print(
         f"candle={candle_key} current={current:.2f} "
