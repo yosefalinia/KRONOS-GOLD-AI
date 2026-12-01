@@ -42,6 +42,7 @@ jobs:
           python -m py_compile cloud/independent_strategy_engines.py
           python -m unittest discover -s tests -p "test_independent_strategy_engines.py" -v
       - name: Restore strategy shadow journal
+        if: github.event_name != 'pull_request'
         uses: actions/cache/restore@v4
         with:
           path: .strategy_state
@@ -49,6 +50,7 @@ jobs:
           restore-keys: |
             strategy-shadow-${{ runner.os }}-
       - name: Check Telegram configuration
+        if: github.event_name != 'pull_request'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -56,6 +58,7 @@ jobs:
           test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN secret" && exit 1)
           test -n "$TELEGRAM_CHAT_ID" || (echo "Missing TELEGRAM_CHAT_ID secret" && exit 1)
       - name: Run independent SP2L and Pro BTB signal engines
+        if: github.event_name != 'pull_request'
         env:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -67,6 +70,7 @@ jobs:
           PRO_BTB_RETEST_ATR: "0.15"
         run: python cloud/independent_strategy_engines.py
       - name: Save strategy shadow journal
+        if: github.event_name != 'pull_request'
         if: success()
         uses: actions/cache/save@v4
         with:
