@@ -353,6 +353,9 @@ def main():
             f"(حداقل {MIN_REWARD_RISK:.2f})"
         )
 
+    target_display = f"{projected_target:.2f}" if projected_target is not None else "N/A"
+    rr_display = f"{rr:.2f}" if rr is not None else "N/A"
+
     diagnostic_message = (
         f"🔎 KRONOS | گزارش عیب‌یابی\n"
         f"وضعیت: {'🟢 سیگنال ' + signal if signal in ('BUY', 'SELL') else '🟡 WAIT'}\n"
