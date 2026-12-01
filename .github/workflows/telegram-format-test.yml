@@ -34,9 +34,25 @@ jobs:
 
           وضعیت: فقط تست نمایش پیام
           ⚠️ این قیمت‌ها و سیگنال کاملاً ساختگی‌اند؛ سیگنال معاملاتی نیستند و نباید مبنای معامله دمو یا واقعی قرار گیرند."""
+          base = f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
+          chat_id = os.environ["TELEGRAM_CHAT_ID"].strip()
+          # Prefer the private chat that most recently pressed /start.
+          updates = requests.get(base + "/getUpdates",
+                                 params={"limit": 100, "allowed_updates": '["message"]'},
+                                 timeout=20).json()
+          if updates.get("ok"):
+              starts = [
+                  str(item["message"]["chat"]["id"])
+                  for item in updates.get("result", [])
+                  if item.get("message", {}).get("chat", {}).get("type") == "private"
+                  and item.get("message", {}).get("text", "").strip().startswith("/start")
+              ]
+              if starts:
+                  chat_id = starts[-1]
+                  print("Resolved destination from latest private /start.")
           r = requests.post(
-              f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendMessage",
-              data={"chat_id": os.environ["TELEGRAM_CHAT_ID"], "text": text},
+              base + "/sendMessage",
+              data={"chat_id": chat_id, "text": text},
               timeout=20,
           )
           if not r.ok:
