@@ -1,7 +1,5 @@
-"""Independent, shadow-only Pro BTB and SP2L research engines.
-
-No broker execution and no Telegram sending. Strategy assumptions are configurable
-and intentionally reported in each signal so they can be reviewed before promotion.
+"""Independent Pro BTB and SP2L signal engines. Telegram alerts only; no broker execution.
+Signals are experimental research candidates and include their assumptions.
 """
 from __future__ import annotations
 
@@ -214,20 +212,62 @@ def run_shadow() -> Dict:
     if p:
         signals.append(p)
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    old = json.loads(STATE_PATH.read_text()) if STATE_PATH.exists() else {"signals": []}
+    old = json.loads(STATE_PATH.read_text()) if STATE_PATH.exists() else {"signals": [], "sent_alerts": []}
     known = {x.get("engine")+":"+x.get("signal_time")+":"+x.get("direction") for x in old.get("signals", [])}
+    sent = set(old.get("sent_alerts", []))
+    new_candidates = []
     for item in signals:
         k = item["engine"]+":"+item["signal_time"]+":"+item["direction"]
         if k not in known:
             old.setdefault("signals", []).append(item)
             known.add(k)
+        if k not in sent:
+            new_candidates.append((k, item))
     old["signals"] = old.get("signals", [])[-1000:]
+
+    # Telegram is used for final BUY/SELL candidates only. WAIT/debug stays in Actions logs.
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    telegram_results = []
+    if new_candidates and (not token or not chat_id):
+        raise RuntimeError("Telegram secrets missing: configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
+    for key_id, item in new_candidates:
+        entry = float(item["entry_reference"])
+        stop = float(item["stop"])
+        target = float(item.get("tp1_1r", item.get("target_2r")))
+        rr = abs(target-entry) / max(abs(entry-stop), 1e-9)
+        engine_fa = "اس‌پی‌تو‌ال" if item["engine"] == "SP2L" else "پرو بی‌تی‌بی"
+        message = (
+            f"🧪 سیگنال آزمایشی {engine_fa} | XAUUSD\\n"
+            f"جهت: {'خرید 🟢' if item['direction']=='BUY' else 'فروش 🔴'}\\n"
+            f"تایم‌فریم: {item['timeframe']}"
+            + (f" | تایم کمکی: {item['helper_timeframe']}" if item.get("helper_timeframe") else "")
+            + f"\\nورود مرجع: {entry:.3f}\\nحد ضرر: {stop:.3f}\\nهدف: {target:.3f}"
+            + f"\\nریسک به بازده تقریبی: 1:{rr:.2f}"
+            + f"\\nزمان کندل: {item['signal_time']}"
+            + "\\n⚠️ فقط جهت تست دمو؛ قوانین و پارامترها هنوز در مرحله ارزیابی‌اند. سفارش خودکار ارسال نشده است."
+        )
+        response = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            data={"chat_id": chat_id, "text": message},
+            timeout=25,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not result.get("ok"):
+            raise RuntimeError(f"Telegram send failed: {result}")
+        sent.add(key_id)
+        telegram_results.append({"engine": item["engine"], "signal_time": item["signal_time"],
+                                 "direction": item["direction"], "message_id": result["result"]["message_id"]})
+    old["sent_alerts"] = list(sent)[-2000:]
     old["last_run_utc"] = pd.Timestamp.now(tz="UTC").isoformat()
     STATE_PATH.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
-    OUTPUT_PATH.write_text(json.dumps({"signals": signals, "run_utc": old["last_run_utc"]},
-                                      ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"new_candidates": len(signals), "signals": signals}, ensure_ascii=False))
-    return {"signals": signals}
+    OUTPUT_PATH.write_text(json.dumps({"signals": signals, "telegram_sent": telegram_results,
+                                       "run_utc": old["last_run_utc"]}, ensure_ascii=False, indent=2),
+                           encoding="utf-8")
+    print(json.dumps({"new_candidates": len(new_candidates), "telegram_sent": len(telegram_results),
+                      "signals": signals}, ensure_ascii=False))
+    return {"signals": signals, "telegram_sent": telegram_results}
 
 
 if __name__ == "__main__":
