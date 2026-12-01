@@ -1,0 +1,67 @@
+name: Independent strategy shadow engines
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cloud/independent_strategy_engines.py"
+      - ".github/workflows/strategy-shadow-engines.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "*/5 * * * *"
+
+concurrency:
+  group: independent-strategy-shadow
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: requirements-cloud.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-cloud.txt
+      - name: Validate syntax
+        run: python -m py_compile cloud/independent_strategy_engines.py
+      - name: Restore strategy shadow journal
+        uses: actions/cache/restore@v4
+        with:
+          path: .strategy_state
+          key: strategy-shadow-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            strategy-shadow-${{ runner.os }}-
+      - name: Run independent SP2L and Pro BTB shadow engines
+        env:
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          GOLD_SYMBOL: XAU/USD
+          GOLD_POINT_SIZE: "0.01"
+          SP2L_MIN_PGAP_ATR: "0.05"
+          PRO_BTB_CONTEXT_BARS: "24"
+          PRO_BTB_RETEST_ATR: "0.15"
+        run: python cloud/independent_strategy_engines.py
+      - name: Save strategy shadow journal
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: .strategy_state
+          key: strategy-shadow-${{ runner.os }}-${{ github.run_id }}
+      - name: Upload shadow report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: independent-strategy-shadow-${{ github.run_number }}
+          path: |
+            strategy_shadow_signals.json
+            .strategy_state/strategy_shadow.json
+          if-no-files-found: ignore
+          retention-days: 90
