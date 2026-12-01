@@ -17,8 +17,8 @@ PRED_LEN = 12                 # 60-minute forecast on M5
 SCENARIO_COUNT = 5            # Five independent stochastic Kronos paths
 MIN_VALIDATION_SAMPLES = 20
 MIN_DIRECTION_ACCURACY = 0.55
-MIN_SCENARIO_AGREEMENT = 0.80
-MIN_MOVE_PCT = 0.05
+MIN_SCENARIO_AGREEMENT = 0.60
+MIN_MOVE_PCT = 0.015
 STOP_ATR_MULTIPLIER = 1.20
 MIN_REWARD_RISK = 1.50
 STATE_FILE = Path(".kronos_state/state.json")
@@ -180,32 +180,9 @@ def validation_stats(state):
 
 def telegram(message):
     base = f"https://api.telegram.org/bot{BOT_TOKEN}"
-    me_response = requests.get(f"{base}/getMe", timeout=20)
-    me_data = me_response.json()
-    if not me_response.ok or not me_data.get("ok"):
-        raise RuntimeError("Telegram getMe failed: " + str(me_data.get("description", me_data)))
-    bot_username = me_data["result"].get("username", "unknown")
-
-    updates_response = requests.get(
-        f"{base}/getUpdates",
-        params={"limit": 100, "allowed_updates": '["message"]'},
-        timeout=20,
-    )
-    updates_data = updates_response.json()
-    target_chat_id = CHAT_ID
-    if updates_response.ok and updates_data.get("ok"):
-        private_starts = []
-        for update in updates_data.get("result", []):
-            msg = update.get("message", {})
-            chat = msg.get("chat", {})
-            if chat.get("type") == "private" and msg.get("text", "").strip().startswith("/start"):
-                private_starts.append(chat.get("id"))
-        if private_starts:
-            target_chat_id = str(private_starts[-1])
-
     response = requests.post(
         f"{base}/sendMessage",
-        data={"chat_id": target_chat_id, "text": message},
+        data={"chat_id": CHAT_ID, "text": message},
         timeout=25,
     )
     try:
@@ -214,10 +191,9 @@ def telegram(message):
         result = {"description": response.text[:1000]}
     if response.status_code != 200 or not result.get("ok"):
         raise RuntimeError(
-            f"Telegram API error (HTTP {response.status_code}) for @{bot_username}: "
+            f"Telegram API error (HTTP {response.status_code}): "
             + str(result.get("description", result))
         )
-
 
 def main():
     from model import Kronos, KronosTokenizer, KronosPredictor
@@ -309,7 +285,7 @@ def main():
     min_move_pct = max(MIN_MOVE_PCT, (0.35 * atr / current) * 100.0)
 
     if calibrated and agreement >= MIN_SCENARIO_AGREEMENT:
-        if positive_votes >= 4 and median_return >= min_move_pct:
+        if positive_votes >= 3 and median_return >= min_move_pct:
             projected_target = float(pd.Series([float(p["high"].max()) for p in paths]).median())
             candidate_stop = current - STOP_ATR_MULTIPLIER * atr
             risk = current - candidate_stop
@@ -318,7 +294,7 @@ def main():
             if reward > 0 and rr >= MIN_REWARD_RISK:
                 signal, stop, target, reward_risk = "BUY", candidate_stop, projected_target, rr
 
-        elif negative_votes >= 4 and median_return <= -min_move_pct:
+        elif negative_votes >= 3 and median_return <= -min_move_pct:
             projected_target = float(pd.Series([float(p["low"].min()) for p in paths]).median())
             candidate_stop = current + STOP_ATR_MULTIPLIER * atr
             risk = candidate_stop - current
