@@ -238,14 +238,14 @@ def run_shadow() -> Dict:
         rr = abs(target-entry) / max(abs(entry-stop), 1e-9)
         engine_fa = "اس‌پی‌تو‌ال" if item["engine"] == "SP2L" else "پرو بی‌تی‌بی"
         message = (
-            f"🧪 سیگنال آزمایشی {engine_fa} | XAUUSD\\n"
-            f"جهت: {'خرید 🟢' if item['direction']=='BUY' else 'فروش 🔴'}\\n"
+            f"🧪 سیگنال آزمایشی {engine_fa} | XAUUSD\n"
+            f"جهت: {'خرید 🟢' if item['direction']=='BUY' else 'فروش 🔴'}\n"
             f"تایم‌فریم: {item['timeframe']}"
             + (f" | تایم کمکی: {item['helper_timeframe']}" if item.get("helper_timeframe") else "")
-            + f"\\nورود مرجع: {entry:.3f}\\nحد ضرر: {stop:.3f}\\nهدف: {target:.3f}"
-            + f"\\nریسک به بازده تقریبی: 1:{rr:.2f}"
-            + f"\\nزمان کندل: {item['signal_time']}"
-            + "\\n⚠️ فقط جهت تست دمو؛ قوانین و پارامترها هنوز در مرحله ارزیابی‌اند. سفارش خودکار ارسال نشده است."
+            + f"\nورود مرجع: {entry:.3f}\nحد ضرر: {stop:.3f}\nهدف: {target:.3f}"
+            + f"\nریسک به بازده تقریبی: 1:{rr:.2f}"
+            + f"\nزمان کندل: {item['signal_time']}"
+            + "\n⚠️ فقط جهت تست دمو؛ قوانین و پارامترها هنوز در مرحله ارزیابی‌اند. سفارش خودکار ارسال نشده است."
         )
         response = requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
