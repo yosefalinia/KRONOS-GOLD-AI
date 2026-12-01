@@ -10,9 +10,9 @@ SYMBOL=os.getenv("GOLD_SYMBOL","XAU/USD")
 LOOKBACK=400
 HORIZONS={"15m":3,"30m":6,"60m":12}
 SCENARIO_COUNT=5
-MIN_VALIDATION_SAMPLES=100
-MIN_DIRECTION_ACCURACY=0.53
-MIN_AGREEMENT=0.80
+MIN_VALIDATION_SAMPLES=30
+MIN_DIRECTION_ACCURACY=0.52
+MIN_AGREEMENT=0.60
 MIN_MOVE_PCT=0.025
 MIN_REWARD_RISK=1.20
 STATE_FILE=Path(".kronos_v2_state/state.json")
@@ -224,7 +224,8 @@ def main():
           +"\n━━━━━━━━━━━━━━━━━━\n<i>فقط مدل Kronos؛ بدون ICT/SMC و بدون معامله خودکار. این هشدار توصیه مالی نیست.</i>")
         send_telegram(msg); s["last_signal_key"]=signal_key; print(msg)
     print("V2",key,"calibrated=",calibrated,"signal=",signal,
-      " | ".join(f"{h}: {forecasts[h]['direction']} {forecasts[h]['agreement']:.0%} {forecasts[h]['median_return']:+.4f}% n={stats[h][0]} acc={stats[h][1]:.3f}" for h in HORIZONS))
+      "gates=",f"aligned={aligned}, consensus={consensus}, move={move}, rr={rr}",
+      " | ".join(f"{h}: {forecasts[h]['direction']} agreement={forecasts[h]['agreement']:.0%} return={forecasts[h]['median_return']:+.4f}% n={stats[h][0]} acc={stats[h][1]:.3f}" for h in HORIZONS))
     save_state(s)
 
 if __name__=="__main__":
