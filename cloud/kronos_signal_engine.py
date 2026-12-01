@@ -553,8 +553,8 @@ def main():
         state["startup_notice_sent"] = True
 
     if signal == "WAIT":
-        # Temporary diagnostic: one compact Telegram report per 5-minute run.
-        telegram(diagnostic_message)
+        # Keep WAIT diagnostics in GitHub Actions logs only to conserve Telegram quota.
+        print(diagnostic_message)
 
     closed = state.get("signal_trade_history", [])
     decisive = [t for t in closed if t.get("status") in ("WIN", "LOSS", "EXPIRED") and t.get("r_multiple") is not None]
