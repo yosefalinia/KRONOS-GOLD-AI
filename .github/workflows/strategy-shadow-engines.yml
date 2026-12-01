@@ -70,8 +70,7 @@ jobs:
           PRO_BTB_RETEST_ATR: "0.15"
         run: python cloud/independent_strategy_engines.py
       - name: Save strategy shadow journal
-        if: github.event_name != 'pull_request'
-        if: success()
+        if: github.event_name != 'pull_request' && success()
         uses: actions/cache/save@v4
         with:
           path: .strategy_state
