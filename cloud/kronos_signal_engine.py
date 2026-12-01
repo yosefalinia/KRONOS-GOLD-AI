@@ -34,6 +34,8 @@ def load_state():
             "last_signal_key": "",
             "startup_notice_sent": False,
             "last_validation_forecast_time": "",
+            "signal_trades": [],
+            "signal_trade_history": [],
         }
     try:
         data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -43,12 +45,15 @@ def load_state():
         data.setdefault("last_signal_key", "")
         data.setdefault("startup_notice_sent", False)
         data.setdefault("last_validation_forecast_time", "")
+        data.setdefault("signal_trades", [])
+        data.setdefault("signal_trade_history", [])
         return data
     except Exception:
         print("State file unreadable; starting a clean calibration history.")
         return {
             "pending": [], "evaluations": [], "forecasted_candles": [],
             "last_signal_key": "", "startup_notice_sent": False,
+            "signal_trades": [], "signal_trade_history": [],
         }
 
 
@@ -178,6 +183,82 @@ def validation_stats(state):
     return len(directional), accuracy, mae
 
 
+def update_signal_outcomes(state, df):
+    """Resolve paper-tracked alerts from subsequent closed M5 candles only."""
+    open_trades = state.setdefault("signal_trades", [])
+    history = state.setdefault("signal_trade_history", [])
+    indexed = df.set_index("timestamps")
+    remaining = []
+
+    for trade in open_trades:
+        signal_time = pd.Timestamp(trade["signal_time"])
+        expiry_time = pd.Timestamp(trade["expiry_time"])
+        bars = indexed[(indexed.index > signal_time) & (indexed.index <= expiry_time)]
+        resolved = None
+
+        for bar_time, bar in bars.iterrows():
+            high = float(bar["high"])
+            low = float(bar["low"])
+            entry = float(trade["entry"])
+            stop = float(trade["stop"])
+            target = float(trade["target"])
+            direction = trade["direction"]
+
+            if direction == "BUY":
+                stop_hit, target_hit = low <= stop, high >= target
+                risk = entry - stop
+                stop_r = -1.0
+                target_r = (target - entry) / risk if risk > 0 else None
+            else:
+                stop_hit, target_hit = high >= stop, low <= target
+                risk = stop - entry
+                stop_r = -1.0
+                target_r = (entry - target) / risk if risk > 0 else None
+
+            if stop_hit and target_hit:
+                resolved = {
+                    **trade, "status": "AMBIGUOUS", "outcome_time": bar_time.isoformat(),
+                    "exit_price": None, "r_multiple": None,
+                    "note": "SL and TP were both inside the same M5 candle; order is unknowable.",
+                }
+            elif stop_hit:
+                resolved = {
+                    **trade, "status": "LOSS", "outcome_time": bar_time.isoformat(),
+                    "exit_price": stop, "r_multiple": stop_r, "note": "Stop reached first/only.",
+                }
+            elif target_hit:
+                resolved = {
+                    **trade, "status": "WIN", "outcome_time": bar_time.isoformat(),
+                    "exit_price": target, "r_multiple": target_r, "note": "Target reached first/only.",
+                }
+
+            if resolved:
+                break
+
+        if resolved:
+            history.append(resolved)
+            continue
+
+        if not bars.empty and bars.index.max() >= expiry_time:
+            last_bar = bars.iloc[-1]
+            exit_price = float(last_bar["close"])
+            entry = float(trade["entry"])
+            stop = float(trade["stop"])
+            risk = abs(entry - stop)
+            pnl = (exit_price - entry) if trade["direction"] == "BUY" else (entry - exit_price)
+            r_multiple = pnl / risk if risk > 0 else None
+            history.append({
+                **trade, "status": "EXPIRED", "outcome_time": bars.index[-1].isoformat(),
+                "exit_price": exit_price, "r_multiple": r_multiple,
+                "note": "60-minute observation window ended without SL/TP touch; marked to market.",
+            })
+        else:
+            remaining.append(trade)
+
+    state["signal_trades"] = remaining[-200:]
+    state["signal_trade_history"] = history[-500:]
+
+
 RESOLVED_CHAT_ID = None
 
 
@@ -241,6 +322,9 @@ def main():
     last_ts = pd.Timestamp(df["timestamps"].iloc[-1])
     candle_key = last_ts.strftime("%Y-%m-%dT%H:%M:%S")
     atr = calculate_atr(df)
+
+    # Resolve previously emitted paper alerts using only later closed candles.
+    update_signal_outcomes(state, df)
 
     # Evaluate forecasts made at least 60 minutes ago before adding today's forecast.
     update_validation(state, df)
@@ -440,7 +524,24 @@ def main():
         )
         telegram(message)
         state["last_signal_key"] = signal_key
+        state.setdefault("signal_trades", []).append({
+            "signal_key": signal_key,
+            "signal_time": last_ts.isoformat(),
+            "expiry_time": (last_ts + pd.Timedelta(minutes=60)).isoformat(),
+            "direction": signal,
+            "entry": float(entry),
+            "stop": float(stop),
+            "target": float(target),
+            "scenario_agreement": float(agreement),
+            "validation_accuracy": float(direction_accuracy),
+            "validation_samples": int(validation_count),
+            "forecast_return_pct": float(median_return),
+            "atr14": float(atr),
+            "status": "OPEN",
+        })
+        state["signal_trades"] = state["signal_trades"][-200:]
         print(message)
+        print(f"PAPER_AUDIT_OPEN signal_key={signal_key} direction={signal} entry={entry:.2f} SL={stop:.2f} TP={target:.2f}")
     elif not state.get("startup_notice_sent"):
         telegram(
             "🤖 KRONOS GOLD AI فعال شد.\n"
@@ -455,11 +556,22 @@ def main():
         # Temporary diagnostic: one compact Telegram report per 5-minute run.
         telegram(diagnostic_message)
 
+    closed = state.get("signal_trade_history", [])
+    decisive = [t for t in closed if t.get("status") in ("WIN", "LOSS", "EXPIRED") and t.get("r_multiple") is not None]
+    wins = sum(1 for t in decisive if float(t["r_multiple"]) > 0)
+    losses = sum(1 for t in decisive if float(t["r_multiple"]) < 0)
+    avg_r = (sum(float(t["r_multiple"]) for t in decisive) / len(decisive)) if decisive else None
     print(
         f"candle={candle_key} current={current:.2f} "
         f"median_return={median_return:+.4f}% agreement={agreement:.0%} "
         f"validation_n={validation_count} accuracy={direction_accuracy:.3f} "
         f"MAE={forecast_mae} signal={signal}"
+    )
+    print(
+        f"PAPER_AUDIT open={len(state.get('signal_trades', []))} "
+        f"closed={len(closed)} wins={wins} losses={losses} "
+        f"decisive_win_rate={(wins / (wins + losses) * 100 if wins + losses else 0):.1f}% "
+        f"avg_R={avg_r if avg_r is not None else 'N/A'}"
     )
     save_state(state)
 
