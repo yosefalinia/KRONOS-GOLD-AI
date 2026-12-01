@@ -40,9 +40,18 @@ jobs:
           key: strategy-shadow-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
             strategy-shadow-${{ runner.os }}-
-      - name: Run independent SP2L and Pro BTB shadow engines
+      - name: Check Telegram configuration
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN secret" && exit 1)
+          test -n "$TELEGRAM_CHAT_ID" || (echo "Missing TELEGRAM_CHAT_ID secret" && exit 1)
+      - name: Run independent SP2L and Pro BTB signal engines
         env:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GOLD_SYMBOL: XAU/USD
           GOLD_POINT_SIZE: "0.01"
           SP2L_MIN_PGAP_ATR: "0.05"
