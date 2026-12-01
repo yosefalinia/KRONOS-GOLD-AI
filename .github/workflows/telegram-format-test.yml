@@ -1,0 +1,47 @@
+name: Telegram message format test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/telegram-format-test.yml"
+  workflow_dispatch:
+
+jobs:
+  send-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send one clearly labeled sample alert
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN secret" && exit 1)
+          test -n "$TELEGRAM_CHAT_ID" || (echo "Missing TELEGRAM_CHAT_ID secret" && exit 1)
+          python - <<'PY'
+          import os
+          import requests
+          text = """🧪 تست قالب پیام ربات | XAUUSD
+
+          موتور: SP2L (نمونه نمایشی)
+          جهت: خرید 🟢
+          تایم‌فریم: M1 | تایم کمکی: M5
+
+          ورود فرضی: 2650.000
+          حد ضرر فرضی: 2648.500
+          هدف فرضی: 2653.000
+          ریسک به بازده: 1:2.00
+
+          وضعیت: فقط تست نمایش پیام
+          ⚠️ این قیمت‌ها و سیگنال کاملاً ساختگی‌اند؛ سیگنال معاملاتی نیستند و نباید مبنای معامله دمو یا واقعی قرار گیرند."""
+          r = requests.post(
+              f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendMessage",
+              data={"chat_id": os.environ["TELEGRAM_CHAT_ID"], "text": text},
+              timeout=20,
+          )
+          r.raise_for_status()
+          data = r.json()
+          if not data.get("ok"):
+              raise SystemExit(str(data))
+          print("Test message delivered. Telegram message_id:", data["result"]["message_id"])
+          PY
