@@ -69,3 +69,56 @@ jobs:
         with:
           path: .kronos_state
           key: kronos-state-${{ runner.os }}-${{ github.run_id }}
+
+      - name: Export signal journal and performance summary
+        if: success()
+        run: |
+          python - <<'PY'
+          import csv, json, os
+          from pathlib import Path
+          state = json.loads(Path(".kronos_state/state.json").read_text(encoding="utf-8"))
+          closed = state.get("signal_trade_history", [])
+          opened = state.get("signal_trades", [])
+          fields = ["signal_key", "signal_time", "expiry_time", "direction", "entry", "stop",
+                    "target", "scenario_agreement", "validation_accuracy", "validation_samples",
+                    "forecast_return_pct", "atr14", "status", "outcome_time", "exit_price",
+                    "r_multiple", "note"]
+          with open("kronos_signal_journal.csv", "w", newline="", encoding="utf-8-sig") as f:
+              writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+              writer.writeheader()
+              for row in closed + opened:
+                  writer.writerow(row)
+          decisive = [r for r in closed if r.get("status") in ("WIN", "LOSS", "EXPIRED") and r.get("r_multiple") is not None]
+          wins = sum(float(r["r_multiple"]) > 0 for r in decisive)
+          losses = sum(float(r["r_multiple"]) < 0 for r in decisive)
+          values = [float(r["r_multiple"]) for r in decisive]
+          equity, peak, max_dd = 0.0, 0.0, 0.0
+          for value in values:
+              equity += value
+              peak = max(peak, equity)
+              max_dd = max(max_dd, peak - equity)
+          summary = {
+              "open_signals": len(opened),
+              "closed_signals": len(closed),
+              "wins": wins,
+              "losses": losses,
+              "ambiguous": sum(r.get("status") == "AMBIGUOUS" for r in closed),
+              "expired": sum(r.get("status") == "EXPIRED" for r in closed),
+              "win_rate_excluding_expired": round(wins / (wins + losses) * 100, 2) if wins + losses else None,
+              "average_R_including_expired": round(sum(values) / len(values), 4) if values else None,
+              "max_drawdown_R": round(max_dd, 4),
+              "note": "Paper signal outcomes from M5 OHLC only; not actual MT5 fills. Same-candle SL/TP touches are excluded as ambiguous."
+          }
+          Path("kronos_signal_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+          print(json.dumps(summary, ensure_ascii=False))
+          PY
+
+      - name: Upload signal journal artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kronos-signal-audit-${{ github.run_number }}
+          path: |
+            kronos_signal_journal.csv
+            kronos_signal_summary.json
+          retention-days: 90
