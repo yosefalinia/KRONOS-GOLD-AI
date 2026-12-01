@@ -39,7 +39,9 @@ jobs:
               data={"chat_id": os.environ["TELEGRAM_CHAT_ID"], "text": text},
               timeout=20,
           )
-          r.raise_for_status()
+          if not r.ok:
+              print("Telegram API rejected test message:", r.status_code, r.text)
+              raise SystemExit(1)
           data = r.json()
           if not data.get("ok"):
               raise SystemExit(str(data))
