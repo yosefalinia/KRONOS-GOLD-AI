@@ -178,11 +178,48 @@ def validation_stats(state):
     return len(directional), accuracy, mae
 
 
+RESOLVED_CHAT_ID = None
+
+
+def resolve_chat_id():
+    """Prefer the latest private /start chat, matching the Telegram test workflow."""
+    global RESOLVED_CHAT_ID
+    if RESOLVED_CHAT_ID:
+        return RESOLVED_CHAT_ID
+
+    base = f"https://api.telegram.org/bot{BOT_TOKEN}"
+    try:
+        updates = requests.get(
+            f"{base}/getUpdates",
+            params={"limit": 100, "allowed_updates": '["message"]'},
+            timeout=20,
+        ).json()
+        if updates.get("ok"):
+            starts = [
+                str(item["message"]["chat"]["id"])
+                for item in updates.get("result", [])
+                if item.get("message", {}).get("chat", {}).get("type") == "private"
+                and item.get("message", {}).get("text", "").strip().startswith("/start")
+            ]
+            if starts:
+                RESOLVED_CHAT_ID = starts[-1]
+                print("Telegram destination resolved from latest private /start update.")
+                return RESOLVED_CHAT_ID
+            print("No private /start update found; falling back to TELEGRAM_CHAT_ID.")
+        else:
+            print("Telegram getUpdates unavailable; falling back to TELEGRAM_CHAT_ID.")
+    except Exception as exc:
+        print(f"Telegram chat discovery failed; using TELEGRAM_CHAT_ID: {exc}")
+
+    RESOLVED_CHAT_ID = str(CHAT_ID).strip()
+    return RESOLVED_CHAT_ID
+
+
 def telegram(message):
     base = f"https://api.telegram.org/bot{BOT_TOKEN}"
     response = requests.post(
         f"{base}/sendMessage",
-        data={"chat_id": CHAT_ID, "text": message},
+        data={"chat_id": resolve_chat_id(), "text": message},
         timeout=25,
     )
     try:
