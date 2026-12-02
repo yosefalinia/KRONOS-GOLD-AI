@@ -326,18 +326,31 @@ def run_shadow() -> Dict:
             + f"\nزمان کندل: {item['signal_time']}"
             + "\n⚠️ فقط جهت تست دمو؛ قوانین و پارامترها هنوز در مرحله ارزیابی‌اند. سفارش خودکار ارسال نشده است."
         )
-        response = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            data={"chat_id": chat_id, "text": message},
-            timeout=25,
-        )
-        response.raise_for_status()
-        result = response.json()
-        if not result.get("ok"):
-            raise RuntimeError(f"Telegram send failed: {result}")
-        sent.add(key_id)
-        telegram_results.append({"engine": item["engine"], "signal_time": item["signal_time"],
-                                 "direction": item["direction"], "message_id": result["result"]["message_id"]})
+        try:
+            response = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                data={"chat_id": chat_id, "text": message},
+                timeout=25,
+            )
+            result = response.json()
+            if response.ok and result.get("ok"):
+                sent.add(key_id)
+                telegram_results.append({"engine": item["engine"], "signal_time": item["signal_time"],
+                                         "direction": item["direction"], "message_id": result["result"]["message_id"],
+                                         "status": "sent"})
+            else:
+                # Do not fail market analysis because Telegram rejects a message.
+                # Keep the alert key unsent so the next run can retry after config is fixed.
+                detail = result.get("description", response.text[:500]) if isinstance(result, dict) else response.text[:500]
+                print(f"TELEGRAM_SEND_FAILED engine={item['engine']} status={response.status_code} detail={detail}")
+                telegram_results.append({"engine": item["engine"], "signal_time": item["signal_time"],
+                                         "direction": item["direction"], "status": "failed",
+                                         "http_status": response.status_code, "detail": detail})
+        except requests.RequestException as exc:
+            print(f"TELEGRAM_SEND_EXCEPTION engine={item['engine']} error={exc}")
+            telegram_results.append({"engine": item["engine"], "signal_time": item["signal_time"],
+                                     "direction": item["direction"], "status": "failed",
+                                     "detail": str(exc)[:500]})
     old["sent_alerts"] = list(sent)[-2000:]
     old["last_run_utc"] = pd.Timestamp.now(tz="UTC").isoformat()
     STATE_PATH.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
