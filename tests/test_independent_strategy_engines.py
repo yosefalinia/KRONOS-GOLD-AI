@@ -36,6 +36,23 @@ class StrategyEngineTests(unittest.TestCase):
         m5 = candles([[base + pd.Timedelta(minutes=i*5), 100, 101, 99, 100] for i in range(25)])
         self.assertIsNone(engines.sp2l_signal(m1, m5, point=0.01))
 
+    def test_pro_btb_exposes_exactly_one_entry_method(self):
+        rows = []
+        base = pd.Timestamp("2026-01-01", tz="UTC")
+        for i in range(50):
+            if i < 48:
+                o, h, l, c = 100.0, 101.0, 99.0, 100.0
+            elif i == 48:
+                o, h, l, c = 100.0, 102.0, 100.0, 101.5
+            else:
+                o, h, l, c = 101.5, 102.0, 100.8, 101.4
+            rows.append([base + pd.Timedelta(minutes=i*5), o, h, l, c])
+        signal = engines.pro_btb_signal(candles(rows), point=0.01)
+        self.assertIsNotNone(signal)
+        self.assertEqual(signal["entry_method"], "RETEST_CONFIRMATION")
+        self.assertEqual(signal["entry_location"], "EDGE_OF_BREAK")
+        self.assertNotIn("entry_methods", signal)
+
     def test_pro_btb_requires_breakout_then_retest(self):
         rows = []
         base = pd.Timestamp("2026-01-01", tz="UTC")
