@@ -89,42 +89,108 @@ def _gap_down(a: pd.Series, b: pd.Series) -> float:
     return max(0.0, float(a.low) - float(b.high))
 
 
+def _three_candle_strength(window: pd.DataFrame, direction: str, atr: float) -> Dict:
+    """Measure directional strength across three closed candles.
+
+    A candle is strong when its body is >=45% of range, it closes in the
+    directional outer 30%, and its opposing wick is <=35% of range.
+    The group passes when at least two of three candles are strong and the
+    net directional close-to-close move is >=0.25 ATR. These are configurable
+    research thresholds, not claimed as exact instructor-specified numbers.
+    """
+    if len(window) != 3 or atr <= 0:
+        return {"passes": False, "strong_candles": 0, "avg_body_ratio": 0.0,
+                "net_move_atr": 0.0, "candle_metrics": []}
+    metrics = []
+    strong_count = 0
+    for _, candle in window.iterrows():
+        span = max(float(candle.high) - float(candle.low), 1e-12)
+        body = abs(float(candle.close) - float(candle.open))
+        body_ratio = body / span
+        if direction == "BUY":
+            close_location = (float(candle.close) - float(candle.low)) / span
+            opposing_wick = (min(float(candle.open), float(candle.close)) - float(candle.low)) / span
+            directional = float(candle.close) > float(candle.open)
+            close_ok = close_location >= 0.70
+        else:
+            close_location = (float(candle.high) - float(candle.close)) / span
+            opposing_wick = (float(candle.high) - max(float(candle.open), float(candle.close))) / span
+            directional = float(candle.close) < float(candle.open)
+            close_ok = close_location >= 0.70
+        strong = directional and body_ratio >= 0.45 and close_ok and opposing_wick <= 0.35
+        strong_count += int(strong)
+        metrics.append({"body_ratio": round(body_ratio, 3),
+                        "close_strength": round(close_location, 3),
+                        "opposing_wick_ratio": round(opposing_wick, 3),
+                        "strong": strong})
+    first_close = float(window.iloc[0].close)
+    last_close = float(window.iloc[-1].close)
+    net_move = (last_close - first_close) if direction == "BUY" else (first_close - last_close)
+    net_move_atr = net_move / atr
+    avg_body_ratio = sum(x["body_ratio"] for x in metrics) / 3
+    min_strong = int(os.getenv("SP2L_MIN_STRONG_CANDLES", "2"))
+    min_net_atr = float(os.getenv("SP2L_MIN_THREE_CANDLE_MOVE_ATR", "0.25"))
+    return {"passes": strong_count >= min_strong and net_move_atr >= min_net_atr,
+            "strong_candles": strong_count, "avg_body_ratio": round(avg_body_ratio, 3),
+            "net_move_atr": round(net_move_atr, 3), "candle_metrics": metrics}
+
+
 def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Optional[Dict]:
     """M1 setup detection; M5 is recorded as context, never a hard veto.
 
-    P-Gap is treated as an inter-candle price gap here as a configurable
-    research proxy, not asserted as the instructor's complete mathematical rule.
+    Search recent closed candles for a P-Gap proxy followed by a directional
+    follow-through/key-bar. Strength is assessed over the three-candle sequence.
+    P-Gap remains a configurable inter-candle-gap research proxy, not a claim
+    that this is the instructor's complete mathematical definition.
     """
     if len(m1) < 40 or len(m5) < 20:
         return None
     d = m1.reset_index(drop=True)
-    last = d.iloc[-1]
-    prior = d.iloc[-2]
     atr = _atr(d)
     if atr <= 0:
         return None
-    trend = _trend(d.iloc[:-2], 12)
+    trend = _trend(d.iloc[:-3], 12)
     m5_trend = _trend(m5, 12)
     gap_min = float(os.getenv("SP2L_MIN_PGAP_ATR", "0.05")) * atr
-    spike = None
-    # Candidate spike: directional close and a P-Gap between adjacent closed bars.
-    if trend == "UP":
-        gap = _gap_up(prior, last)
-        if gap >= gap_min and last.close > last.open:
-            spike = "BUY"
-    elif trend == "DOWN":
-        gap = _gap_down(prior, last)
-        if gap >= gap_min and last.close < last.open:
-            spike = "SELL"
-    if not spike:
+
+    # Inspect the recent three-candle windows rather than only the last two bars.
+    # Sequence: pre-gap candle -> breakout/gap candle -> follow-through/key bar.
+    sequence = None
+    direction = None
+    gap = 0.0
+    for end in range(len(d) - 1, max(1, len(d) - 9), -1):
+        gap_bar_idx = end - 1
+        prior_idx = gap_bar_idx - 1
+        if prior_idx < 0:
+            continue
+        a, b, follow = d.iloc[prior_idx], d.iloc[gap_bar_idx], d.iloc[end]
+        if trend == "UP":
+            candidate_gap = _gap_up(a, b)
+            follow_ok = float(follow.close) > float(follow.open) and float(follow.close) > float(b.close)
+            if candidate_gap >= gap_min and float(b.close) > float(b.open) and follow_ok:
+                direction, gap = "BUY", candidate_gap
+        elif trend == "DOWN":
+            candidate_gap = _gap_down(a, b)
+            follow_ok = float(follow.close) < float(follow.open) and float(follow.close) < float(b.close)
+            if candidate_gap >= gap_min and float(b.close) < float(b.open) and follow_ok:
+                direction, gap = "SELL", candidate_gap
+        if direction:
+            sequence = d.iloc[prior_idx:end + 1].copy()
+            break
+    if not direction or sequence is None or len(sequence) != 3:
         return None
-    # A two-leg correction is only a shadow candidate; exact AB=CD tolerance is unverified.
+
+    strength = _three_candle_strength(sequence, direction, atr)
+    if not strength["passes"]:
+        return None
+
+    last = d.iloc[-1]
     recent = d.tail(8)
-    if spike == "BUY":
+    if direction == "BUY":
         impulse_origin = float(recent.low.min())
         entry = float(last.high)
         stop = impulse_origin - 0.1 * atr
-        target = entry + (entry-stop)  # documented 1R research target
+        target = entry + (entry-stop)
         correction_seen = bool((recent.low.iloc[-3:] < recent.low.iloc[-4:-1].values).any())
     else:
         impulse_origin = float(recent.high.max())
@@ -132,18 +198,20 @@ def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Opti
         stop = impulse_origin + 0.1 * atr
         target = entry - (stop-entry)
         correction_seen = bool((recent.high.iloc[-3:] > recent.high.iloc[-4:-1].values).any())
-    if not correction_seen or (spike == "BUY" and stop >= entry) or (spike == "SELL" and stop <= entry):
+    if not correction_seen or (direction == "BUY" and stop >= entry) or (direction == "SELL" and stop <= entry):
         return None
     return {
-        "engine": "SP2L", "direction": spike, "timeframe": "M1", "helper_timeframe": "M5",
+        "engine": "SP2L", "direction": direction, "timeframe": "M1", "helper_timeframe": "M5",
         "signal_time": last.time.isoformat(), "entry_reference": entry,
         "stop": stop, "tp1_1r": target, "risk_distance": abs(entry-stop),
         "spike_trend_m1": trend, "context_trend_m5": m5_trend,
         "m5_alignment": m5_trend == trend, "pgap_proxy": gap,
+        "three_candle_strength": strength,
         "round_levels": detect_round_levels(float(last.close), point),
         "status": "SHADOW_CANDIDATE",
-        "assumptions": ["P-Gap proxy = adjacent-candle gap", "AB=CD/correction heuristic not fully verified",
-                        "1R TP1; no live order or Telegram alert"],
+        "assumptions": ["P-Gap proxy = adjacent-candle gap", "Follow Through/Key Bar is approximated by next closed candle",
+                        "Three-candle strength thresholds are configurable research defaults",
+                        "AB=CD/correction heuristic not fully verified", "1R TP1; no live order or Telegram alert"],
     }
 
 
