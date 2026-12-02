@@ -25,7 +25,7 @@ class StrategyEngineTests(unittest.TestCase):
                          100, 101, 99, 100])
         self.assertEqual(engines._trend(candles(rows), 12), "RANGE")
 
-    def test_sp2l_requires_both_gap_and_correction_candidate(self):
+    def test_sp2l_m1_only_rejects_sequence_without_first_to_third_gap(self):
         # No valid first-to-third P-Gap: must not create an SP2L candidate.
         rows = []
         base = pd.Timestamp("2026-01-01", tz="UTC")
@@ -34,7 +34,7 @@ class StrategyEngineTests(unittest.TestCase):
             rows.append([base + pd.Timedelta(minutes=i), p, p + 0.1, p - 0.1, p + 0.03])
         m1 = candles(rows)
         m5 = candles([[base + pd.Timedelta(minutes=i*5), 100, 101, 99, 100] for i in range(25)])
-        self.assertIsNone(engines.sp2l_signal(m1, m5, point=0.01))
+        self.assertIsNone(engines.sp2l_signal(m1, point=0.01))
 
     def test_three_candle_average_strength_allows_one_weaker_candle(self):
         base = pd.Timestamp("2026-01-01", tz="UTC")
@@ -98,3 +98,8 @@ class StrategyEngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_sp2l_signature_has_no_m5_dependency(self):
+        import inspect
+        params = list(inspect.signature(engines.sp2l_signal).parameters)
+        self.assertEqual(params, ["m1", "point", "diagnostics"])
