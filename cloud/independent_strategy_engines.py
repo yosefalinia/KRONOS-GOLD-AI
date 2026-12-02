@@ -130,7 +130,13 @@ def _three_candle_strength(window: pd.DataFrame, direction: str, atr: float) -> 
                                 for k, v in x.items()} for x in metrics]}
 
 
-def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Optional[Dict]:
+def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01,
+                diagnostics: Optional[Dict] = None) -> Optional[Dict]:
+    def reject(reason: str):
+        if diagnostics is not None:
+            diagnostics.setdefault("SP2L", {}).setdefault(reason, 0)
+            diagnostics["SP2L"][reason] += 1
+        return None
     """M1 setup detection; M5 is recorded as context, never a hard veto.
 
     Search recent closed candles for a P-Gap proxy followed by a directional
@@ -139,11 +145,11 @@ def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Opti
     that this is the instructor's complete mathematical definition.
     """
     if len(m1) < 40 or len(m5) < 20:
-        return None
+        return reject("INSUFFICIENT_M1_M5_HISTORY")
     d = m1.reset_index(drop=True)
     atr = _atr(d)
     if atr <= 0:
-        return None
+        return reject("INVALID_ATR")
     trend = _trend(d.iloc[:-3], 12)
     m5_trend = _trend(m5, 12)
     gap_min = float(os.getenv("SP2L_MIN_PGAP_ATR", "0.05")) * atr
@@ -173,11 +179,11 @@ def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Opti
             sequence = d.iloc[prior_idx:end + 1].copy()
             break
     if not direction or sequence is None or len(sequence) != 3:
-        return None
+        return reject("NO_TREND_ALIGNED_THREE_CANDLE_PGAP_FOLLOW_THROUGH")
 
     strength = _three_candle_strength(sequence, direction, atr)
     if not strength["passes"]:
-        return None
+        return reject("THREE_CANDLE_AVERAGE_STRENGTH_FAILED")
 
     last = d.iloc[-1]
     recent = d.tail(8)
@@ -193,8 +199,10 @@ def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Opti
         stop = impulse_origin + 0.1 * atr
         target = entry - (stop-entry)
         correction_seen = bool((recent.high.iloc[-3:] > recent.high.iloc[-4:-1].values).any())
-    if not correction_seen or (direction == "BUY" and stop >= entry) or (direction == "SELL" and stop <= entry):
-        return None
+    if not correction_seen:
+        return reject("NO_POST_IMPULSE_CORRECTION")
+    if (direction == "BUY" and stop >= entry) or (direction == "SELL" and stop <= entry):
+        return reject("INVALID_STRUCTURAL_STOP")
     return {
         "engine": "SP2L", "direction": direction, "timeframe": "M1", "helper_timeframe": "M5",
         "signal_time": last.time.isoformat(), "entry_reference": entry,
@@ -210,25 +218,31 @@ def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Opti
     }
 
 
-def pro_btb_signal(m5: pd.DataFrame, point: float = 0.01) -> Optional[Dict]:
+def pro_btb_signal(m5: pd.DataFrame, point: float = 0.01,
+                   diagnostics: Optional[Dict] = None) -> Optional[Dict]:
+    def reject(reason: str):
+        if diagnostics is not None:
+            diagnostics.setdefault("PRO_BTB", {}).setdefault(reason, 0)
+            diagnostics["PRO_BTB"][reason] += 1
+        return None
     """Context breakout -> retest candidate on M5, shadow-only.
 
     Context lookback and retest tolerance are research defaults, not fixed rules
     from the instructor. The C-to-H location is intentionally not fabricated.
     """
     if len(m5) < 50:
-        return None
+        return reject("INSUFFICIENT_M5_HISTORY")
     d = m5.reset_index(drop=True)
     last = d.iloc[-1]
     prior = d.iloc[-2]
     lookback = int(os.getenv("PRO_BTB_CONTEXT_BARS", "24"))
     context = d.iloc[-(lookback+2):-2]
     if len(context) < lookback:
-        return None
+        return reject("INSUFFICIENT_CONTEXT")
     high, low = float(context.high.max()), float(context.low.min())
     atr = _atr(d)
     if atr <= 0:
-        return None
+        return reject("INVALID_ATR")
     trend = _trend(d.iloc[:-1], 12)
     tol = float(os.getenv("PRO_BTB_RETEST_ATR", "0.15")) * atr
     direction = None
@@ -238,7 +252,7 @@ def pro_btb_signal(m5: pd.DataFrame, point: float = 0.01) -> Optional[Dict]:
     elif prior.close < low and last.high >= low - tol and last.close <= low and trend != "UP":
         direction, level = "SELL", low
     if not direction:
-        return None
+        return reject("NO_BREAKOUT_RETEST_CONFIRMATION_ON_LATEST_CLOSED_BAR")
     if direction == "BUY":
         stop = min(float(last.low), level - 0.5*atr)
         risk = level-stop
@@ -270,8 +284,9 @@ def run_shadow() -> Dict:
     m1 = fetch_ohlc(symbol, "1min", 240, key)
     m5 = fetch_ohlc(symbol, "5min", 120, key)
     signals = []
-    s = sp2l_signal(m1, m5, point)
-    p = pro_btb_signal(m5, point)
+    diagnostics: Dict = {}
+    s = sp2l_signal(m1, m5, point, diagnostics)
+    p = pro_btb_signal(m5, point, diagnostics)
     if s:
         signals.append(s)
     if p:
@@ -328,10 +343,10 @@ def run_shadow() -> Dict:
     old["last_run_utc"] = pd.Timestamp.now(tz="UTC").isoformat()
     STATE_PATH.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
     OUTPUT_PATH.write_text(json.dumps({"signals": signals, "telegram_sent": telegram_results,
-                                       "run_utc": old["last_run_utc"]}, ensure_ascii=False, indent=2),
+                                       "diagnostics": diagnostics, "run_utc": old["last_run_utc"]}, ensure_ascii=False, indent=2),
                            encoding="utf-8")
     print(json.dumps({"new_candidates": len(new_candidates), "telegram_sent": len(telegram_results),
-                      "signals": signals}, ensure_ascii=False))
+                      "signals": signals, "diagnostics": diagnostics}, ensure_ascii=False))
     return {"signals": signals, "telegram_sent": telegram_results}
 
 
