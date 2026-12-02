@@ -12,6 +12,7 @@ on:
     paths:
       - "cloud/independent_strategy_engines.py"
       - ".github/workflows/strategy-shadow-engines.yml"
+      - "tests/test_independent_strategy_engines.py"
   workflow_dispatch:
   schedule:
     - cron: "*/5 * * * *"
