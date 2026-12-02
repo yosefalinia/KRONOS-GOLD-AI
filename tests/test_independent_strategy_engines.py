@@ -36,6 +36,27 @@ class StrategyEngineTests(unittest.TestCase):
         m5 = candles([[base + pd.Timedelta(minutes=i*5), 100, 101, 99, 100] for i in range(25)])
         self.assertIsNone(engines.sp2l_signal(m1, m5, point=0.01))
 
+    def test_three_candle_strength_passes_with_two_strong_directional_candles(self):
+        base = pd.Timestamp("2026-01-01", tz="UTC")
+        rows = [
+            [base, 100.0, 101.0, 99.8, 100.9],
+            [base + pd.Timedelta(minutes=1), 100.9, 102.2, 100.8, 102.1],
+            [base + pd.Timedelta(minutes=2), 102.1, 103.0, 101.9, 102.8],
+        ]
+        result = engines._three_candle_strength(candles(rows), "BUY", atr=1.0)
+        self.assertTrue(result["passes"])
+        self.assertGreaterEqual(result["strong_candles"], 2)
+
+    def test_three_candle_strength_rejects_weak_mixed_sequence(self):
+        base = pd.Timestamp("2026-01-01", tz="UTC")
+        rows = [
+            [base, 100.0, 101.0, 99.0, 100.1],
+            [base + pd.Timedelta(minutes=1), 100.1, 101.1, 99.9, 100.2],
+            [base + pd.Timedelta(minutes=2), 100.2, 101.0, 99.8, 100.1],
+        ]
+        result = engines._three_candle_strength(candles(rows), "BUY", atr=1.0)
+        self.assertFalse(result["passes"])
+
     def test_pro_btb_exposes_exactly_one_entry_method(self):
         rows = []
         base = pd.Timestamp("2026-01-01", tz="UTC")
