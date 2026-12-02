@@ -130,28 +130,28 @@ def _three_candle_strength(window: pd.DataFrame, direction: str, atr: float) -> 
                                 for k, v in x.items()} for x in metrics]}
 
 
-def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01,
+def sp2l_signal(m1: pd.DataFrame, point: float = 0.01,
                 diagnostics: Optional[Dict] = None) -> Optional[Dict]:
     def reject(reason: str):
         if diagnostics is not None:
             diagnostics.setdefault("SP2L", {}).setdefault(reason, 0)
             diagnostics["SP2L"][reason] += 1
         return None
-    """M1 setup detection; M5 is recorded as context, never a hard veto.
+    """SP2L runs exclusively on closed M1 candles. No M5 data is fetched,
+    consulted, or allowed to confirm/veto an SP2L setup.
 
-    Search recent closed candles for a P-Gap proxy followed by a directional
-    follow-through/key-bar. Strength is assessed over the three-candle sequence.
-    P-Gap remains a configurable inter-candle-gap research proxy, not a claim
-    that this is the instructor's complete mathematical definition.
+    Search recent closed M1 candles for the configured first-to-third P-Gap
+    proxy and a directional follow-through/key-bar. Three-candle strength is
+    assessed by average metrics. P-Gap geometry remains an explicit research
+    proxy pending the instructor's exact formula.
     """
-    if len(m1) < 40 or len(m5) < 20:
-        return reject("INSUFFICIENT_M1_M5_HISTORY")
+    if len(m1) < 40:
+        return reject("INSUFFICIENT_M1_HISTORY")
     d = m1.reset_index(drop=True)
     atr = _atr(d)
     if atr <= 0:
         return reject("INVALID_ATR")
     trend = _trend(d.iloc[:-3], 12)
-    m5_trend = _trend(m5, 12)
     gap_min = float(os.getenv("SP2L_MIN_PGAP_ATR", "0.05")) * atr
 
     # Inspect recent three-candle windows; P-Gap is measured candle 1 to candle 3.
@@ -204,11 +204,10 @@ def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01,
     if (direction == "BUY" and stop >= entry) or (direction == "SELL" and stop <= entry):
         return reject("INVALID_STRUCTURAL_STOP")
     return {
-        "engine": "SP2L", "direction": direction, "timeframe": "M1", "helper_timeframe": "M5",
+        "engine": "SP2L", "direction": direction, "timeframe": "M1",
         "signal_time": last.time.isoformat(), "entry_reference": entry,
         "stop": stop, "tp1_1r": target, "risk_distance": abs(entry-stop),
-        "spike_trend_m1": trend, "context_trend_m5": m5_trend,
-        "m5_alignment": m5_trend == trend, "pgap_proxy": gap,
+        "spike_trend_m1": trend, "pgap_proxy": gap,
         "three_candle_strength": strength,
         "round_levels": detect_round_levels(float(last.close), point),
         "status": "SHADOW_CANDIDATE",
@@ -282,10 +281,11 @@ def run_shadow() -> Dict:
     symbol = os.getenv("GOLD_SYMBOL", "XAU/USD")
     point = float(os.getenv("GOLD_POINT_SIZE", "0.01"))
     m1 = fetch_ohlc(symbol, "1min", 240, key)
+    # SP2L is M1-only. M5 is fetched solely for the separate Pro BTB engine.
     m5 = fetch_ohlc(symbol, "5min", 120, key)
     signals = []
     diagnostics: Dict = {}
-    s = sp2l_signal(m1, m5, point, diagnostics)
+    s = sp2l_signal(m1, point, diagnostics)
     p = pro_btb_signal(m5, point, diagnostics)
     if s:
         signals.append(s)
@@ -321,7 +321,6 @@ def run_shadow() -> Dict:
             f"🧪 سیگنال آزمایشی {engine_fa} | XAUUSD\n"
             f"جهت: {'خرید 🟢' if item['direction']=='BUY' else 'فروش 🔴'}\n"
             f"تایم‌فریم: {item['timeframe']}"
-            + (f" | تایم کمکی: {item['helper_timeframe']}" if item.get("helper_timeframe") else "")
             + f"\nورود مرجع: {entry:.3f}\nحد ضرر: {stop:.3f}\nهدف: {target:.3f}"
             + f"\nریسک به بازده تقریبی: 1:{rr:.2f}"
             + f"\nزمان کندل: {item['signal_time']}"
