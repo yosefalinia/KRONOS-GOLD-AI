@@ -36,7 +36,7 @@ class StrategyEngineTests(unittest.TestCase):
         m5 = candles([[base + pd.Timedelta(minutes=i*5), 100, 101, 99, 100] for i in range(25)])
         self.assertIsNone(engines.sp2l_signal(m1, m5, point=0.01))
 
-    def test_three_candle_strength_passes_with_two_strong_directional_candles(self):
+    def test_three_candle_average_strength_allows_one_weaker_candle(self):
         base = pd.Timestamp("2026-01-01", tz="UTC")
         rows = [
             [base, 100.0, 101.0, 99.8, 100.9],
@@ -46,6 +46,12 @@ class StrategyEngineTests(unittest.TestCase):
         result = engines._three_candle_strength(candles(rows), "BUY", atr=1.0)
         self.assertTrue(result["passes"])
         self.assertGreaterEqual(result["strong_candles"], 2)
+
+    def test_sp2l_pgap_is_measured_between_first_and_third_candles(self):
+        first = pd.Series({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5})
+        middle = pd.Series({"open": 100.5, "high": 102.0, "low": 100.4, "close": 101.8})
+        third = pd.Series({"open": 102.0, "high": 103.0, "low": 101.5, "close": 102.8})
+        self.assertAlmostEqual(engines._gap_up(first, third), 0.5)
 
     def test_three_candle_strength_rejects_weak_mixed_sequence(self):
         base = pd.Timestamp("2026-01-01", tz="UTC")
