@@ -27,8 +27,8 @@ jobs:
           import os, sys
           due = datetime(2026, 12, 9, 4, 0, tzinfo=timezone.utc)
           now = datetime.now(timezone.utc)
-          if now < due and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
-              print("Seven-day report is not due yet.")
+          if now.date() != due.date() and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+              print("Report runs only on the seven-day date.")
               sys.exit(0)
           PY
           python cloud/seven_day_report.py
