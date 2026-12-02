@@ -26,7 +26,7 @@ class StrategyEngineTests(unittest.TestCase):
         self.assertEqual(engines._trend(candles(rows), 12), "RANGE")
 
     def test_sp2l_requires_both_gap_and_correction_candidate(self):
-        # No inter-candle gap: must not create an SP2L candidate.
+        # No valid first-to-third P-Gap: must not create an SP2L candidate.
         rows = []
         base = pd.Timestamp("2026-01-01", tz="UTC")
         for i in range(45):
@@ -45,7 +45,8 @@ class StrategyEngineTests(unittest.TestCase):
         ]
         result = engines._three_candle_strength(candles(rows), "BUY", atr=1.0)
         self.assertTrue(result["passes"])
-        self.assertGreaterEqual(result["strong_candles"], 2)
+        self.assertGreaterEqual(result["directional_candles"], 2)
+        self.assertGreaterEqual(result["avg_body_ratio"], 0.35)
 
     def test_sp2l_pgap_is_measured_between_first_and_third_candles(self):
         first = pd.Series({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5})
