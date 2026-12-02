@@ -90,49 +90,44 @@ def _gap_down(a: pd.Series, b: pd.Series) -> float:
 
 
 def _three_candle_strength(window: pd.DataFrame, direction: str, atr: float) -> Dict:
-    """Measure directional strength across three closed candles.
-
-    A candle is strong when its body is >=45% of range, it closes in the
-    directional outer 30%, and its opposing wick is <=35% of range.
-    The group passes when at least two of three candles are strong and the
-    net directional close-to-close move is >=0.25 ATR. These are configurable
-    research thresholds, not claimed as exact instructor-specified numbers.
-    """
+    """Evaluate average quality over three candles; no single-candle pass is required."""
     if len(window) != 3 or atr <= 0:
-        return {"passes": False, "strong_candles": 0, "avg_body_ratio": 0.0,
+        return {"passes": False, "avg_body_ratio": 0.0, "avg_close_strength": 0.0,
+                "avg_opposing_wick_ratio": 1.0, "directional_candles": 0,
                 "net_move_atr": 0.0, "candle_metrics": []}
     metrics = []
-    strong_count = 0
+    directional_candles = 0
     for _, candle in window.iterrows():
         span = max(float(candle.high) - float(candle.low), 1e-12)
-        body = abs(float(candle.close) - float(candle.open))
-        body_ratio = body / span
+        body_ratio = abs(float(candle.close) - float(candle.open)) / span
         if direction == "BUY":
-            close_location = (float(candle.close) - float(candle.low)) / span
+            close_strength = (float(candle.close) - float(candle.low)) / span
             opposing_wick = (min(float(candle.open), float(candle.close)) - float(candle.low)) / span
             directional = float(candle.close) > float(candle.open)
-            close_ok = close_location >= 0.70
         else:
-            close_location = (float(candle.high) - float(candle.close)) / span
+            close_strength = (float(candle.high) - float(candle.close)) / span
             opposing_wick = (float(candle.high) - max(float(candle.open), float(candle.close))) / span
             directional = float(candle.close) < float(candle.open)
-            close_ok = close_location >= 0.70
-        strong = directional and body_ratio >= 0.45 and close_ok and opposing_wick <= 0.35
-        strong_count += int(strong)
-        metrics.append({"body_ratio": round(body_ratio, 3),
-                        "close_strength": round(close_location, 3),
-                        "opposing_wick_ratio": round(opposing_wick, 3),
-                        "strong": strong})
-    first_close = float(window.iloc[0].close)
-    last_close = float(window.iloc[-1].close)
-    net_move = (last_close - first_close) if direction == "BUY" else (first_close - last_close)
+        directional_candles += int(directional)
+        metrics.append({"body_ratio": body_ratio, "close_strength": close_strength,
+                        "opposing_wick_ratio": opposing_wick, "directional": directional})
+    avg_body = sum(x["body_ratio"] for x in metrics) / 3
+    avg_close = sum(x["close_strength"] for x in metrics) / 3
+    avg_opposing = sum(x["opposing_wick_ratio"] for x in metrics) / 3
+    first_close, last_close = float(window.iloc[0].close), float(window.iloc[-1].close)
+    net_move = last_close - first_close if direction == "BUY" else first_close - last_close
     net_move_atr = net_move / atr
-    avg_body_ratio = sum(x["body_ratio"] for x in metrics) / 3
-    min_strong = int(os.getenv("SP2L_MIN_STRONG_CANDLES", "2"))
-    min_net_atr = float(os.getenv("SP2L_MIN_THREE_CANDLE_MOVE_ATR", "0.25"))
-    return {"passes": strong_count >= min_strong and net_move_atr >= min_net_atr,
-            "strong_candles": strong_count, "avg_body_ratio": round(avg_body_ratio, 3),
-            "net_move_atr": round(net_move_atr, 3), "candle_metrics": metrics}
+    passed = (avg_body >= float(os.getenv("SP2L_AVG_BODY_RATIO_MIN", "0.35")) and
+              avg_close >= float(os.getenv("SP2L_AVG_CLOSE_STRENGTH_MIN", "0.62")) and
+              avg_opposing <= float(os.getenv("SP2L_AVG_OPPOSING_WICK_MAX", "0.45")) and
+              directional_candles >= int(os.getenv("SP2L_MIN_DIRECTIONAL_CANDLES", "2")) and
+              net_move_atr >= float(os.getenv("SP2L_MIN_THREE_CANDLE_MOVE_ATR", "0.20")))
+    return {"passes": passed, "avg_body_ratio": round(avg_body, 3),
+            "avg_close_strength": round(avg_close, 3),
+            "avg_opposing_wick_ratio": round(avg_opposing, 3),
+            "directional_candles": directional_candles, "net_move_atr": round(net_move_atr, 3),
+            "candle_metrics": [{k: (round(v, 3) if isinstance(v, float) else v)
+                                for k, v in x.items()} for x in metrics]}
 
 
 def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Optional[Dict]:
@@ -153,8 +148,8 @@ def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Opti
     m5_trend = _trend(m5, 12)
     gap_min = float(os.getenv("SP2L_MIN_PGAP_ATR", "0.05")) * atr
 
-    # Inspect the recent three-candle windows rather than only the last two bars.
-    # Sequence: pre-gap candle -> breakout/gap candle -> follow-through/key bar.
+    # Inspect recent three-candle windows; P-Gap is measured candle 1 to candle 3.
+    # Candle 2 is the impulse and candle 3 is the follow-through/key bar.
     sequence = None
     direction = None
     gap = 0.0
@@ -165,12 +160,12 @@ def sp2l_signal(m1: pd.DataFrame, m5: pd.DataFrame, point: float = 0.01) -> Opti
             continue
         a, b, follow = d.iloc[prior_idx], d.iloc[gap_bar_idx], d.iloc[end]
         if trend == "UP":
-            candidate_gap = _gap_up(a, b)
+            candidate_gap = _gap_up(a, follow)
             follow_ok = float(follow.close) > float(follow.open) and float(follow.close) > float(b.close)
             if candidate_gap >= gap_min and float(b.close) > float(b.open) and follow_ok:
                 direction, gap = "BUY", candidate_gap
         elif trend == "DOWN":
-            candidate_gap = _gap_down(a, b)
+            candidate_gap = _gap_down(a, follow)
             follow_ok = float(follow.close) < float(follow.open) and float(follow.close) < float(b.close)
             if candidate_gap >= gap_min and float(b.close) < float(b.open) and follow_ok:
                 direction, gap = "SELL", candidate_gap
