@@ -1,0 +1,34 @@
+name: Seven-day strategy comparison report
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  report:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 4 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Send seven-day report on and after 2026-12-09
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timezone
+          import os, sys
+          due = datetime(2026, 12, 9, 4, 0, tzinfo=timezone.utc)
+          now = datetime.now(timezone.utc)
+          if now < due and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+              print("Seven-day report is not due yet.")
+              sys.exit(0)
+          PY
+          python cloud/seven_day_report.py
