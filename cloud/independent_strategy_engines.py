@@ -188,13 +188,15 @@ def pro_btb_signal(m5: pd.DataFrame, point: float = 0.01) -> Optional[Dict]:
         "engine": "PRO_BTB", "direction": direction, "timeframe": "M5",
         "signal_time": last.time.isoformat(), "context_type": "TRADING_RANGE",
         "context_high": high, "context_low": low, "broken_level": level,
-        "entry_reference": level, "entry_methods": ["LIMIT_RETEST", "STOP_CONFIRM", "MARKET_CONFIRM"],
+        "entry_reference": level, "entry_method": "RETEST_CONFIRMATION",
+        "entry_location": "EDGE_OF_BREAK",
         "stop": stop, "target_2r": target, "risk_distance": risk,
         "trend_context": trend, "status": "SHADOW_CANDIDATE",
         "unresolved": ["C-to-H entry geometry", "exact breakout candle criteria",
                        "exact stop-selection rule", "timeframe is configurable; M5 is research default"],
         "assumptions": [f"Context = prior {lookback} closed M5 bars", "retest tolerance = 0.15 ATR",
-                        "TP=2R research default; no live order or Telegram alert"],
+                        "Single entry method = confirmed retest at the broken edge",
+                        "TP=2R research default; no live order or Telegram execution"],
     }
 
 
