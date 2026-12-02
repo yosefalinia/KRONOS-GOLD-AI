@@ -96,10 +96,12 @@ class StrategyEngineTests(unittest.TestCase):
         self.assertIsNone(engines.pro_btb_signal(candles(rows), point=0.01))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_sp2l_signature_has_no_m5_dependency(self):
         import inspect
         params = list(inspect.signature(engines.sp2l_signal).parameters)
         self.assertEqual(params, ["m1", "point", "diagnostics"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
