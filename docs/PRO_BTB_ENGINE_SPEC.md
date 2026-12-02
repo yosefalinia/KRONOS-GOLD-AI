@@ -40,16 +40,10 @@ The official guide says a key support/resistance level should be broken and the 
 
 The exact meaning/geometry of "C to H" has not been conclusively verified. Do not invent the formula. Keep it as an unresolved entry-location label until the precise definition is extracted.
 
-## Six standard entry methods
-The official Pro BTB guide presents six entry methods:
-1. Buy Limit at the breakeven / breakout return level.
-2. Buy Stop, or manual entry after the reversal candle closes.
-3. Buy Market after the reversal candle closes.
-4. Buy Limit at the broken level.
-5. Buy Stop at the high of the breakout candle.
-6. Buy Market with candle confirmation.
+## Single entry method selected for this implementation
+The implementation uses one unified method only: **confirmed retest of the broken edge**. The signal is created only after price returns to the broken level and the closed candle confirms continuation in the breakout direction. BUY and SELL are mirrored.
 
-Sell-side behavior is mirrored. The video describes the three order styles Buy Limit, Buy Stop-H and Buy Market for each of the two entry locations. Exact mapping of all labels to the six official cases should be kept explicit in code/config and not collapsed into a single entry rule.
+The other order styles (Buy Limit, Buy Stop-H and Buy Market) are not exposed as selectable methods and are not generated as parallel variants. The exact course-specific geometry of “C to H of Break” remains unresolved; this version labels the entry location as `EDGE_OF_BREAK` and does not pretend to calculate C-to-H.
 
 ## Confirmation
 The official guide says wait for price to return to the broken level and show candlestick confirmation; do not enter immediately on the breakout alone. The examples describe a return/retest and continuation in the direction of the main trend.
