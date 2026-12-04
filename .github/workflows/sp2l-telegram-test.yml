@@ -16,60 +16,60 @@ jobs:
           SP2L_TELEGRAM_CHAT_ID: ${{ secrets.SP2L_TELEGRAM_CHAT_ID }}
         run: |
           python - <<'PY'
-          import json
           import os
+          import re
           import sys
-          import urllib.parse
-          import urllib.request
-          import urllib.error
+          import requests
 
           token = os.environ.get("SP2L_TELEGRAM_BOT_TOKEN", "").strip()
           chat_id = os.environ.get("SP2L_TELEGRAM_CHAT_ID", "").strip()
 
+          # Normalize common copy/paste formats without exposing the secret.
+          token = re.sub(r"^https?://api\\.telegram\\.org/", "", token, flags=re.I)
+          token = re.sub(r"^bot", "", token, flags=re.I).strip()
+          token = token.rstrip("/")
           if not token or not chat_id:
-              sys.exit("Missing GitHub Secrets: SP2L_TELEGRAM_BOT_TOKEN and/or SP2L_TELEGRAM_CHAT_ID")
+              sys.exit("Missing SP2L_TELEGRAM_BOT_TOKEN or SP2L_TELEGRAM_CHAT_ID.")
 
           base = "https://api.telegram.org/bot" + token
 
-          def telegram_call(method, data=None):
-              url = base + "/" + method
-              body = urllib.parse.urlencode(data).encode() if data else None
-              req = urllib.request.Request(url, data=body)
-              try:
-                  with urllib.request.urlopen(req, timeout=25) as response:
-                      raw = response.read().decode("utf-8")
-                      return response.status, json.loads(raw)
-              except urllib.error.HTTPError as error:
-                  raw = error.read().decode("utf-8", errors="replace")
-                  try:
-                      payload = json.loads(raw)
-                  except Exception:
-                      payload = {"description": raw[:500]}
-                  return error.code, payload
+          try:
+              me_response = requests.get(base + "/getMe", timeout=25)
+              me = me_response.json()
+          except Exception as exc:
+              sys.exit("Could not reach Telegram getMe: " + str(exc))
 
-          status, me = telegram_call("getMe")
-          print("getMe HTTP:", status)
-          print("getMe result:", json.dumps({
-              "ok": me.get("ok"),
-              "username": (me.get("result") or {}).get("username"),
-              "description": me.get("description")
-          }, ensure_ascii=False))
-
+          print("getMe HTTP:", me_response.status_code)
           if not me.get("ok"):
-              sys.exit("Telegram rejected the SP2L bot token. Check the GitHub secret value.")
+              print("Telegram getMe rejected the configured SP2L token.")
+              print("API description:", me.get("description", "No description"))
+              print("Token length received by GitHub:", len(token))
+              print("Token prefix:", token[:10] + "..." if len(token) > 10 else "[too short]")
+              sys.exit("SP2L token is not accepted by Telegram. No message was sent.")
 
-          status, sent = telegram_call("sendMessage", {
-              "chat_id": chat_id,
-              "text": "SP2L GOLD SIGNALS\n\nGitHub Actions Telegram connection test successful.\nThis is a test message, not a trading signal."
-          })
-          print("sendMessage HTTP:", status)
-          print("sendMessage result:", json.dumps({
-              "ok": sent.get("ok"),
-              "message_id": (sent.get("result") or {}).get("message_id"),
-              "description": sent.get("description")
-          }, ensure_ascii=False))
+          username = (me.get("result") or {}).get("username", "unknown")
+          print("Verified Telegram bot: @" + username)
 
-          if not sent.get("ok"):
-              sys.exit("Bot token verified, but Telegram could not deliver to this Chat ID.")
-          print("SUCCESS: SP2L test message delivered.")
+          message = (
+              "SP2L GOLD SIGNALS\\n\\n"
+              "GitHub Actions Telegram connection test successful.\\n"
+              "This is a test message, not a trading signal."
+          )
+          try:
+              response = requests.post(
+                  base + "/sendMessage",
+                  data={"chat_id": chat_id, "text": message},
+                  timeout=25,
+              )
+              result = response.json()
+          except Exception as exc:
+              sys.exit("Could not send Telegram test message: " + str(exc))
+
+          print("sendMessage HTTP:", response.status_code)
+          if not result.get("ok"):
+              print("Telegram sendMessage error:", result.get("description", "Unknown error"))
+              sys.exit("Bot token is valid, but delivery to the configured Chat ID failed.")
+
+          print("SUCCESS: test message delivered. Message ID:",
+                result["result"]["message_id"])
           PY
