@@ -1,0 +1,75 @@
+name: SP2L Telegram Sender Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  telegram-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify SP2L bot and send one test message
+        env:
+          SP2L_TELEGRAM_BOT_TOKEN: ${{ secrets.SP2L_TELEGRAM_BOT_TOKEN }}
+          SP2L_TELEGRAM_CHAT_ID: ${{ secrets.SP2L_TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.parse
+          import urllib.request
+          import urllib.error
+
+          token = os.environ.get("SP2L_TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.environ.get("SP2L_TELEGRAM_CHAT_ID", "").strip()
+
+          if not token or not chat_id:
+              sys.exit("Missing GitHub Secrets: SP2L_TELEGRAM_BOT_TOKEN and/or SP2L_TELEGRAM_CHAT_ID")
+
+          base = "https://api.telegram.org/bot" + token
+
+          def telegram_call(method, data=None):
+              url = base + "/" + method
+              body = urllib.parse.urlencode(data).encode() if data else None
+              req = urllib.request.Request(url, data=body)
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as response:
+                      raw = response.read().decode("utf-8")
+                      return response.status, json.loads(raw)
+              except urllib.error.HTTPError as error:
+                  raw = error.read().decode("utf-8", errors="replace")
+                  try:
+                      payload = json.loads(raw)
+                  except Exception:
+                      payload = {"description": raw[:500]}
+                  return error.code, payload
+
+          status, me = telegram_call("getMe")
+          print("getMe HTTP:", status)
+          print("getMe result:", json.dumps({
+              "ok": me.get("ok"),
+              "username": (me.get("result") or {}).get("username"),
+              "description": me.get("description")
+          }, ensure_ascii=False))
+
+          if not me.get("ok"):
+              sys.exit("Telegram rejected the SP2L bot token. Check the GitHub secret value.")
+
+          status, sent = telegram_call("sendMessage", {
+              "chat_id": chat_id,
+              "text": "SP2L GOLD SIGNALS\n\nGitHub Actions Telegram connection test successful.\nThis is a test message, not a trading signal."
+          })
+          print("sendMessage HTTP:", status)
+          print("sendMessage result:", json.dumps({
+              "ok": sent.get("ok"),
+              "message_id": (sent.get("result") or {}).get("message_id"),
+              "description": sent.get("description")
+          }, ensure_ascii=False))
+
+          if not sent.get("ok"):
+              sys.exit("Bot token verified, but Telegram could not deliver to this Chat ID.")
+          print("SUCCESS: SP2L test message delivered.")
+          PY
