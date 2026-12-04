@@ -2,6 +2,10 @@ name: SP2L Telegram Sender Test
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/sp2l-telegram-test.yml"
 
 permissions:
   contents: read
@@ -10,66 +14,85 @@ jobs:
   telegram-test:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify SP2L bot and send one test message
+      - name: Send SP2L test using the same Telegram connection as Kronos
         env:
-          SP2L_TELEGRAM_BOT_TOKEN: ${{ secrets.SP2L_TELEGRAM_BOT_TOKEN }}
-          SP2L_TELEGRAM_CHAT_ID: ${{ secrets.SP2L_TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python - <<'PY'
           import os
-          import re
           import sys
           import requests
 
-          token = os.environ.get("SP2L_TELEGRAM_BOT_TOKEN", "").strip()
-          chat_id = os.environ.get("SP2L_TELEGRAM_CHAT_ID", "").strip()
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          configured_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
-          # Normalize common copy/paste formats without exposing the secret.
-          token = re.sub(r"^https?://api\\.telegram\\.org/", "", token, flags=re.I)
-          token = re.sub(r"^bot", "", token, flags=re.I).strip()
-          token = token.rstrip("/")
-          if not token or not chat_id:
-              sys.exit("Missing SP2L_TELEGRAM_BOT_TOKEN or SP2L_TELEGRAM_CHAT_ID.")
+          if not token:
+              sys.exit("Missing TELEGRAM_BOT_TOKEN. SP2L now uses the same secret as Kronos.")
+          if not configured_chat_id:
+              sys.exit("Missing TELEGRAM_CHAT_ID. SP2L now uses the same secret as Kronos.")
 
-          base = "https://api.telegram.org/bot" + token
+          base = f"https://api.telegram.org/bot{token}"
 
+          me_response = requests.get(base + "/getMe", timeout=20)
           try:
-              me_response = requests.get(base + "/getMe", timeout=25)
               me = me_response.json()
-          except Exception as exc:
-              sys.exit("Could not reach Telegram getMe: " + str(exc))
+          except Exception:
+              sys.exit("Telegram getMe returned a non-JSON response: " + me_response.text[:500])
 
           print("getMe HTTP:", me_response.status_code)
           if not me.get("ok"):
-              print("Telegram getMe rejected the configured SP2L token.")
-              print("API description:", me.get("description", "No description"))
-              print("Token length received by GitHub:", len(token))
-              print("Token prefix:", token[:10] + "..." if len(token) > 10 else "[too short]")
-              sys.exit("SP2L token is not accepted by Telegram. No message was sent.")
+              print("Telegram getMe failed:", me.get("description", "Unknown error"))
+              sys.exit("The shared Kronos Telegram token was rejected by Telegram.")
 
-          username = (me.get("result") or {}).get("username", "unknown")
-          print("Verified Telegram bot: @" + username)
+          print("Telegram bot verified:", "@" + me["result"].get("username", "unknown"))
 
-          message = (
-              "SP2L GOLD SIGNALS\\n\\n"
-              "GitHub Actions Telegram connection test successful.\\n"
-              "This is a test message, not a trading signal."
+          chat_id = configured_chat_id
+          updates_response = requests.get(
+              base + "/getUpdates",
+              params={"limit": 100, "allowed_updates": '["message"]'},
+              timeout=20,
           )
           try:
-              response = requests.post(
-                  base + "/sendMessage",
-                  data={"chat_id": chat_id, "text": message},
-                  timeout=25,
-              )
-              result = response.json()
-          except Exception as exc:
-              sys.exit("Could not send Telegram test message: " + str(exc))
+              updates = updates_response.json()
+          except Exception:
+              updates = {"ok": False}
 
+          if updates.get("ok"):
+              starts = [
+                  str(item["message"]["chat"]["id"])
+                  for item in updates.get("result", [])
+                  if item.get("message", {}).get("chat", {}).get("type") == "private"
+                  and item.get("message", {}).get("text", "").strip().startswith("/start")
+              ]
+              if starts:
+                  chat_id = starts[-1]
+                  print("Resolved destination from latest private /start.")
+              else:
+                  print("No private /start update found; using TELEGRAM_CHAT_ID secret.")
+
+          message = (
+              "🧪 SP2L TELEGRAM TEST — NOT A TRADING SIGNAL\n\n"
+              "اتصال تلگرام SP2L با همان روش و تنظیمات Kronos برقرار شد.\n"
+              "این پیام فقط آزمایشی است و سیگنال معاملاتی نیست."
+          )
+
+          response = requests.post(
+              base + "/sendMessage",
+              data={"chat_id": chat_id, "text": message},
+              timeout=20,
+          )
           print("sendMessage HTTP:", response.status_code)
-          if not result.get("ok"):
-              print("Telegram sendMessage error:", result.get("description", "Unknown error"))
-              sys.exit("Bot token is valid, but delivery to the configured Chat ID failed.")
+          try:
+              result = response.json()
+          except Exception:
+              print("Telegram response:", response.text[:1000])
+              sys.exit("Telegram returned a non-JSON sendMessage response.")
 
-          print("SUCCESS: test message delivered. Message ID:",
+          if not result.get("ok"):
+              print("Telegram API error:", result.get("description", "Unknown error"))
+              sys.exit("Bot token was verified, but Telegram could not deliver to this chat.")
+
+          print("SUCCESS: SP2L test message delivered. Message ID:",
                 result["result"]["message_id"])
           PY
