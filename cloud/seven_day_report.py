@@ -1,3 +1,4 @@
+# Rolling seven-day report: triggered on pipeline changes and daily schedule.
 #!/usr/bin/env python3
 """Build a seven-day audit from unique recorded signals and workflow artifacts."""
 import csv
