@@ -16,19 +16,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Send seven-day report on and after 2026-12-09
+      - name: Send rolling seven-day report
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          python - <<'PY'
-          from datetime import datetime, timezone
-          import os, sys
-          due = datetime(2026, 12, 9, 4, 0, tzinfo=timezone.utc)
-          now = datetime.now(timezone.utc)
-          if now.date() != due.date() and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
-              print("Report runs only on the seven-day date.")
-              sys.exit(0)
-          PY
-          python cloud/seven_day_report.py
+        run: python cloud/seven_day_report.py
