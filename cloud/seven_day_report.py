@@ -1,110 +1,169 @@
 #!/usr/bin/env python3
-"""Build and send the 7-day shadow-test report for Kronos, SP2L and Pro BTB."""
-import csv, io, json, os, sys, zipfile
+"""Build a seven-day audit from unique recorded signals and workflow artifacts."""
+import csv
+import io
+import json
+import os
+import zipfile
 from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 OWNER, REPO = "yosefalinia", "KRONOS-GOLD-AI"
-TOKEN = os.environ["GITHUB_TOKEN"]
-BOT = os.environ["TELEGRAM_BOT_TOKEN"]
-CHAT = os.environ["TELEGRAM_CHAT_ID"]
+TOKEN = os.environ["GITHUB_TOKEN"].strip()
+BOT = os.environ["TELEGRAM_BOT_TOKEN"].strip()
+CHAT = os.environ["TELEGRAM_CHAT_ID"].strip()
+if not TOKEN:
+    raise RuntimeError("GITHUB_TOKEN is empty; workflow must pass github.token.")
+if not BOT or not CHAT:
+    raise RuntimeError("TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is empty.")
 API = f"https://api.github.com/repos/{OWNER}/{REPO}"
 HEADERS = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json",
            "X-GitHub-Api-Version": "2022-11-28"}
 
 def get(url, binary=False):
     req = Request(url, headers=HEADERS)
-    with urlopen(req, timeout=40) as r:
-        return r.read() if binary else json.loads(r.read().decode("utf-8"))
+    try:
+        with urlopen(req, timeout=45) as response:
+            raw = response.read()
+            return raw if binary else json.loads(raw.decode("utf-8"))
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:1200]
+        raise RuntimeError(f"GitHub API HTTP {exc.code} for {url}: {detail}") from exc
 
 since = datetime.now(timezone.utc) - timedelta(days=7)
+now = datetime.now(timezone.utc)
 workflows = {
     "Kronos": "kronos-gold-alerts.yml",
     "Kronos V2": "kronos-gold-v2-shadow.yml",
     "SP2L + Pro BTB": "strategy-shadow-engines.yml",
 }
-lines = ["📊 گزارش هفت‌روزه آزمایش KRONOS GOLD AI", "بازه: " +
-         since.strftime("%Y-%m-%d %H:%M UTC") + " تا " +
-         datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), ""]
-all_artifacts = []
-for label, wf in workflows.items():
-    data = get(f"{API}/actions/workflows/{wf}/runs?per_page=100")
+lines = ["📊 گزارش هفت‌روزه آزمایش KRONOS GOLD AI",
+         f"بازه: {since:%Y-%m-%d %H:%M UTC} تا {now:%Y-%m-%d %H:%M UTC}", ""]
+artifacts = []
+for label, workflow in workflows.items():
+    data = get(f"{API}/actions/workflows/{workflow}/runs?per_page=100")
     runs = [r for r in data.get("workflow_runs", [])
-            if datetime.fromisoformat(r["created_at"].replace("Z","+00:00")) >= since]
+            if datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")) >= since]
     success = sum(r.get("conclusion") == "success" for r in runs)
     failed = sum(r.get("conclusion") == "failure" for r in runs)
     lines.append(f"{label}: {len(runs)} اجرا | موفق: {success} | ناموفق: {failed}")
     for run in runs:
-        arts = get(f"{API}/actions/runs/{run['id']}/artifacts")
-        for a in arts.get("artifacts", []):
-            if not a.get("expired"):
-                all_artifacts.append((label, run, a))
+        result = get(f"{API}/actions/runs/{run['id']}/artifacts")
+        for artifact in result.get("artifacts", []):
+            if not artifact.get("expired"):
+                artifacts.append((label, run, artifact))
     lines.append("")
 
-# Parse available signal journals/summary files; never infer missing outcomes.
-stats = {"Kronos": {"signals":0,"wins":0,"losses":0,"open":0},
-         "Kronos V2": {"signals":0,"wins":0,"losses":0,"open":0},
-         "SP2L": {"signals":0,"wins":0,"losses":0,"open":0},
-         "Pro BTB": {"signals":0,"wins":0,"losses":0,"open":0}}
-seen = set()
-for label, run, art in all_artifacts:
-    key = (run["id"], art["id"])
-    if key in seen: continue
-    seen.add(key)
-    try:
-        raw = get(art["archive_download_url"], binary=True)
-        with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            for name in z.namelist():
-                content = z.read(name).decode("utf-8-sig", errors="replace")
-                if name.endswith(".csv"):
-                    for row in csv.DictReader(io.StringIO(content)):
-                        engine = label
-                        if label == "SP2L + Pro BTB":
-                            engine = row.get("engine") or row.get("strategy") or ""
-                            engine = "SP2L" if "SP2L" in engine.upper() else ("Pro BTB" if "BTB" in engine.upper() else "")
-                        if engine in stats:
-                            stats[engine]["signals"] += 1
-                            status = (row.get("status") or "").upper()
-                            if status == "WIN": stats[engine]["wins"] += 1
-                            elif status == "LOSS": stats[engine]["losses"] += 1
-                            elif status in ("OPEN","ACTIVE","PENDING"): stats[engine]["open"] += 1
-                elif name.endswith(".json"):
-                    obj = json.loads(content)
-                    if isinstance(obj, dict):
-                        # Kronos summary artifact has validated paper outcomes.
-                        if label in ("Kronos","Kronos V2") and "closed_signals" in obj:
-                            s = stats[label]
-                            s["signals"] = max(s["signals"], int(obj.get("closed_signals",0)) + int(obj.get("open_signals",0)))
-                            s["wins"] = max(s["wins"], int(obj.get("wins",0)))
-                            s["losses"] = max(s["losses"], int(obj.get("losses",0)))
-                            s["open"] = max(s["open"], int(obj.get("open_signals",0)))
-                        # strategy journal may be a list or contain a signal list
-                        rows = obj if isinstance(obj,list) else obj.get("signals",[]) if isinstance(obj,dict) else []
-                        for row in rows:
-                            if not isinstance(row,dict): continue
-                            engine = str(row.get("engine",row.get("strategy",""))).upper()
-                            target = "SP2L" if "SP2L" in engine else ("Pro BTB" if "BTB" in engine else "")
-                            if target:
-                                stats[target]["signals"] += 1
-                                status = str(row.get("status","")).upper()
-                                if status == "WIN": stats[target]["wins"] += 1
-                                elif status == "LOSS": stats[target]["losses"] += 1
-                                elif status in ("OPEN","ACTIVE","PENDING"): stats[target]["open"] += 1
-    except Exception as e:
-        print(f"Artifact parse warning {art.get('name')}: {e}", file=sys.stderr)
+engines = ("Kronos", "Kronos V2", "SP2L", "Pro BTB")
+records = {name: {} for name in engines}
+validation = {}
+artifact_errors = []
+def identify(row, default):
+    name = str(row.get("engine", row.get("strategy", default))).upper()
+    if "SP2L" in name:
+        return "SP2L"
+    if "BTB" in name or "PRO_BTB" in name:
+        return "Pro BTB"
+    if "V2" in name:
+        return "Kronos V2"
+    return default if default in ("Kronos", "Kronos V2") else ""
 
-lines.append("نتایج ثبت‌شده:")
-for engine, s in stats.items():
-    decided = s["wins"] + s["losses"]
-    rate = f"{100*s['wins']/decided:.1f}%" if decided else "نمونه کافی/نتیجه قطعی ثبت نشده"
-    lines.append(f"• {engine}: سیگنال ثبت‌شده {s['signals']} | برد {s['wins']} | باخت {s['losses']} | باز {s['open']} | برد قطعی {rate}")
-lines += ["", "توجه: گزارش فقط بر اساس ژورنال‌ها و آرتیفکت‌های موجود است. تعداد اجراها معادل تعداد سیگنال نیست؛ سیگنال‌های باز یا داده‌های فاقد نتیجه، برد/باخت محسوب نشده‌اند. برای ارزیابی قطعی، نتیجه‌های ناموجود یا نمونه کم باید جداگانه بررسی شوند."]
+def add_record(engine, row):
+    if engine not in records:
+        return
+    direction = str(row.get("direction", row.get("signal", ""))).upper()
+    signal_time = str(row.get("signal_time", row.get("time", "")))
+    key = str(row.get("signal_key") or f"{engine}|{signal_time}|{direction}")
+    if key.endswith("|") or key == f"{engine}||":
+        return
+    records[engine][key] = row
+
+seen_artifacts = set()
+for label, run, artifact in artifacts:
+    artifact_key = (run["id"], artifact["id"])
+    if artifact_key in seen_artifacts:
+        continue
+    seen_artifacts.add(artifact_key)
+    try:
+        archive = get(artifact["archive_download_url"], binary=True)
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            for filename in bundle.namelist():
+                if filename.endswith("/"):
+                    continue
+                raw = bundle.read(filename).decode("utf-8-sig", errors="replace")
+                if filename.endswith(".csv"):
+                    for row in csv.DictReader(io.StringIO(raw)):
+                        engine = identify(row, label)
+                        if engine:
+                            add_record(engine, row)
+                elif filename.endswith(".json"):
+                    obj = json.loads(raw)
+                    if isinstance(obj, dict):
+                        if obj.get("engine") == "Kronos V2":
+                            for row in obj.get("signals", []):
+                                add_record("Kronos V2", row)
+                            validation["Kronos V2"] = obj.get("horizon_validation", {})
+                        elif label == "SP2L + Pro BTB":
+                            rows = obj.get("signals", []) if isinstance(obj.get("signals", []), list) else []
+                            for row in rows:
+                                engine = identify(row, "")
+                                if engine:
+                                    add_record(engine, row)
+                        elif label == "Kronos" and "closed_signals" in obj:
+                            # Summary counts are fallback only; individual journal rows remain primary.
+                            validation["Kronos"] = {"summary": obj}
+    except Exception as exc:
+        artifact_errors.append(f"{artifact.get('name')}: {exc}")
+
+lines.append("سیگنال‌های یکتا و نتایج ثبت‌شده:")
+for engine in engines:
+    rows = list(records[engine].values())
+    wins = sum(str(r.get("status", "")).upper() == "WIN" for r in rows)
+    losses = sum(str(r.get("status", "")).upper() == "LOSS" for r in rows)
+    expired = sum(str(r.get("status", "")).upper() == "EXPIRED" for r in rows)
+    open_count = sum(str(r.get("status", "")).upper() in ("OPEN", "ACTIVE", "PENDING", "SHADOW_CANDIDATE", "SHADOW_ALERT_SENT") for r in rows)
+    buys = sum(str(r.get("direction", "")).upper() == "BUY" for r in rows)
+    sells = sum(str(r.get("direction", "")).upper() == "SELL" for r in rows)
+    lines.append(f"• {engine}: {len(rows)} سیگنال | BUY {buys} | SELL {sells} | برد {wins} | باخت {losses} | منقضی {expired} | باز/بدون نتیجه {open_count}")
+    if engine in validation:
+        for horizon, stats in validation[engine].items():
+            if isinstance(stats, dict) and "samples" in stats:
+                acc = stats.get("accuracy")
+                acc_text = f"{acc*100:.1f}%" if isinstance(acc, (int, float)) else "ناموجود"
+                lines.append(f"  - {horizon}: نمونه {stats['samples']} | درست {stats.get('correct', '؟')} | نادرست {stats.get('incorrect', '؟')} | دقت {acc_text}")
+            elif horizon == "summary":
+                lines.append("  - خلاصه ارزیابی موجود است؛ جزئیات افق‌ها در این آرتیفکت ثبت نشده.")
+lines += ["", "محدودیت‌ها: این گزارش فقط داده‌های ذخیره‌شده را می‌شمارد. کاندیدای Shadow معادل هشدار تلگرام یا معامله نیست. قیمت Bid/Ask لحظه دریافت هشدار و Fill واقعی در همه موتورها ثبت نمی‌شود؛ بنابراین کیفیت اجرای Entry و سود/زیان واقعی قابل ادعا نیست."]
+if artifact_errors:
+    lines += ["", "هشدارهای خواندن آرتیفکت:", *[f"• {e[:350]}" for e in artifact_errors[:5]]]
 message = "\n".join(lines)
-payload = json.dumps({"chat_id": CHAT, "text": message}).encode()
-req = Request(f"https://api.telegram.org/bot{BOT}/sendMessage", data=payload,
-              headers={"Content-Type":"application/json"})
-with urlopen(req, timeout=30) as r:
-    result = json.loads(r.read().decode())
-if not result.get("ok"):
-    raise RuntimeError("Telegram rejected report")
+
+def send(text):
+    payload = json.dumps({"chat_id": CHAT, "text": text}).encode("utf-8")
+    request = Request(f"https://api.telegram.org/bot{BOT}/sendMessage", data=payload,
+                      headers={"Content-Type": "application/json"})
+    try:
+        with urlopen(request, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:1200]
+        raise RuntimeError(f"Telegram HTTP {exc.code}: {detail}") from exc
+    if not result.get("ok"):
+        raise RuntimeError(f"Telegram rejected message: {result}")
+    return result
+
+# Telegram sendMessage has a 4096-character limit; split on line boundaries.
+chunks, current = [], ""
+for line in message.splitlines():
+    if len(current) + len(line) + 1 > 3800 and current:
+        chunks.append(current)
+        current = ""
+    current = (current + "\n" + line).strip()
+if current:
+    chunks.append(current)
+sent = []
+for chunk in chunks:
+    sent.append(send(chunk))
 print(message)
+print(f"TELEGRAM_REPORT_SENT chunks={len(sent)} chat_id={CHAT}")
