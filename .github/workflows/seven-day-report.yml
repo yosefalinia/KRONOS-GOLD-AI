@@ -1,6 +1,11 @@
 name: Seven-day strategy comparison report
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "cloud/seven_day_report.py"
+      - ".github/workflows/seven-day-report.yml"
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
