@@ -140,8 +140,34 @@ if artifact_errors:
     lines += ["", "هشدارهای خواندن آرتیفکت:", *[f"• {e[:350]}" for e in artifact_errors[:5]]]
 message = "\n".join(lines)
 
+def resolve_telegram_chat():
+    """Match the working Kronos bot behavior: prefer the latest private /start chat."""
+    base = f"https://api.telegram.org/bot{BOT}"
+    try:
+        me = json.loads(urlopen(Request(base + "/getMe"), timeout=20).read().decode("utf-8"))
+        if not me.get("ok"):
+            raise RuntimeError(f"Telegram getMe failed: {me}")
+        updates = json.loads(urlopen(Request(
+            base + "/getUpdates?limit=100&allowed_updates=%5B%22message%22%5D"
+        ), timeout=20).read().decode("utf-8"))
+        if updates.get("ok"):
+            starts = [
+                str(item["message"]["chat"]["id"])
+                for item in updates.get("result", [])
+                if item.get("message", {}).get("chat", {}).get("type") == "private"
+                and item.get("message", {}).get("text", "").strip().startswith("/start")
+            ]
+            if starts:
+                print("Telegram destination resolved from latest private /start.")
+                return starts[-1]
+    except Exception as exc:
+        print(f"Telegram chat discovery unavailable; using configured TELEGRAM_CHAT_ID: {exc}")
+    return CHAT
+
+TELEGRAM_TARGET = resolve_telegram_chat()
+
 def send(text):
-    payload = json.dumps({"chat_id": CHAT, "text": text}).encode("utf-8")
+    payload = json.dumps({"chat_id": TELEGRAM_TARGET, "text": text}).encode("utf-8")
     request = Request(f"https://api.telegram.org/bot{BOT}/sendMessage", data=payload,
                       headers={"Content-Type": "application/json"})
     try:
@@ -167,4 +193,4 @@ sent = []
 for chunk in chunks:
     sent.append(send(chunk))
 print(message)
-print(f"TELEGRAM_REPORT_SENT chunks={len(sent)} chat_id={CHAT}")
+print(f"TELEGRAM_REPORT_SENT chunks={len(sent)} chat_id={TELEGRAM_TARGET}")
