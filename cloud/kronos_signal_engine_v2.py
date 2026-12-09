@@ -23,7 +23,7 @@ class MarketClosedError(Exception):
 
 def fresh_state():
     return {"pending":[],"evaluations":{h:[] for h in HORIZONS},
-            "last_forecast":{},"last_signal_key":"","startup_notice_sent":False,"market_status":"unknown"}
+            "last_forecast":{},"last_signal_key":"","signal_history":[],"startup_notice_sent":False,"market_status":"unknown"}
 
 def load_state():
     STATE_FILE.parent.mkdir(parents=True,exist_ok=True)
@@ -222,7 +222,20 @@ def main():
           f"📊 <b>توافق مسیرها:</b> 15m={forecasts['15m']['agreement']:.0%} | 30m={forecasts['30m']['agreement']:.0%} | 60m={forecasts['60m']['agreement']:.0%}\n"
           f"🧪 <b>ارزیابی:</b> "+" | ".join(f"{h} n={stats[h][0]}, acc={stats[h][1]:.1%}" for h in HORIZONS)
           +"\n━━━━━━━━━━━━━━━━━━\n<i>فقط مدل Kronos؛ بدون ICT/SMC و بدون معامله خودکار. این هشدار توصیه مالی نیست.</i>")
-        send_telegram(msg); s["last_signal_key"]=signal_key; print(msg)
+        send_telegram(msg)
+        s["last_signal_key"]=signal_key
+        s.setdefault("signal_history",[]).append({
+            "signal_key":signal_key,"signal_time":ts.isoformat(),"direction":signal,
+            "entry":float(entry),"stop":float(stop),"target":float(target),
+            "reward_risk":float(rr),"market_reference_price":float(price),
+            "status":"SHADOW_ALERT_SENT","horizon_minutes":60,
+            "validation":{h:{"samples":int(stats[h][0]),"accuracy":float(stats[h][1])} for h in HORIZONS},
+            "forecast":{h:{"direction":forecasts[h]["direction"],
+                "agreement":float(forecasts[h]["agreement"]),
+                "median_return_pct":float(forecasts[h]["median_return"])} for h in HORIZONS}
+        })
+        s["signal_history"]=s["signal_history"][-1000:]
+        print(msg)
     print("V2",key,"calibrated=",calibrated,"signal=",signal,
       "gates=",f"aligned={aligned}, consensus={consensus}, move={move}, rr={rr}",
       " | ".join(f"{h}: {forecasts[h]['direction']} agreement={forecasts[h]['agreement']:.0%} return={forecasts[h]['median_return']:+.4f}% n={stats[h][0]} acc={stats[h][1]:.3f}" for h in HORIZONS))
