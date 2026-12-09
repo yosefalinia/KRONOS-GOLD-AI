@@ -62,3 +62,42 @@ jobs:
         with:
           path: .kronos_v2_state
           key: kronos-v2-state-${{ runner.os }}-${{ github.run_id }}
+
+      - name: Export V2 audit report
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path(".kronos_v2_state/state.json")
+          state = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+          horizons = {}
+          for h, rows in state.get("evaluations", {}).items():
+              directional = [r for r in rows if r.get("actual_direction") in ("UP", "DOWN")]
+              correct = sum(r.get("predicted_direction") == r.get("actual_direction") for r in directional)
+              horizons[h] = {
+                  "samples": len(directional),
+                  "correct": correct,
+                  "incorrect": len(directional) - correct,
+                  "accuracy": correct / len(directional) if directional else None,
+                  "mae_pct": sum(float(r.get("abs_error_pct", 0)) for r in rows) / len(rows) if rows else None
+              }
+          report = {
+              "engine": "Kronos V2",
+              "signal_count": len(state.get("signal_history", [])),
+              "signals": state.get("signal_history", []),
+              "horizon_validation": horizons,
+              "pending_forecasts": len(state.get("pending", [])),
+              "market_status": state.get("market_status", "unknown")
+          }
+          Path("kronos_v2_audit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+          print(json.dumps({k: v for k, v in report.items() if k != "signals"}, ensure_ascii=False))
+          PY
+      - name: Upload V2 audit artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kronos-v2-audit-${{ github.run_number }}
+          path: kronos_v2_audit.json
+          if-no-files-found: warn
+          retention-days: 90
