@@ -276,6 +276,33 @@ def pro_btb_signal(m5: pd.DataFrame, point: float = 0.01,
     }
 
 
+def resolve_telegram_chat_id(token: str, fallback: str) -> str:
+    """Use the same private-/start destination discovery as the working Kronos engine."""
+    base = "https://api.telegram.org/bot" + token
+    try:
+        me = requests.get(base + "/getMe", timeout=15).json()
+        if not me.get("ok"):
+            raise RuntimeError("Telegram getMe failed: " + str(me))
+        updates = requests.get(
+            base + "/getUpdates",
+            params={"limit": 100, "allowed_updates": '["message"]'},
+            timeout=15,
+        ).json()
+        if updates.get("ok"):
+            starts = [
+                str(item["message"]["chat"]["id"])
+                for item in updates.get("result", [])
+                if item.get("message", {}).get("chat", {}).get("type") == "private"
+                and item.get("message", {}).get("text", "").strip().startswith("/start")
+            ]
+            if starts:
+                print("Telegram destination resolved from latest private /start.")
+                return starts[-1]
+    except Exception as exc:
+        print("Telegram chat discovery unavailable; using configured chat id: " + str(exc))
+    return str(fallback).strip()
+
+
 def run_shadow() -> Dict:
     key = os.environ["TWELVEDATA_API_KEY"]
     symbol = os.getenv("GOLD_SYMBOL", "XAU/USD")
@@ -308,6 +335,8 @@ def run_shadow() -> Dict:
     # Telegram is used for final BUY/SELL candidates only. WAIT/debug stays in Actions logs.
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if token and chat_id:
+        chat_id = resolve_telegram_chat_id(token, chat_id)
     telegram_results = []
     if new_candidates and (not token or not chat_id):
         raise RuntimeError("Telegram secrets missing: configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
